@@ -1,0 +1,22 @@
+{
+  "name": "spolynks-events",
+  "version": "1.0.0",
+  "description": "Spolynks イベント予約",
+  "scripts": {
+    "dev": "wrangler dev",
+    "test": "node --test tests/*.test.mjs",
+    "deploy": "wrangler deploy",
+    "db:migrate:local": "wrangler d1 migrations apply spolynks-events --local",
+    "db:migrate:remote": "wrangler d1 migrations apply spolynks-events --remote"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^4.20260702.1",
+    "miniflare": "4.20260515.0",
+    "wrangler": "4.92.0"
+  },
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  }
+}

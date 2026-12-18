@@ -1,0 +1,56 @@
+# Spolynks イベント予約
+
+ピックルボールのイベントの**申込み受付**サービスです。主催者がイベントを作り、参加者がスマホから申し込みます。決済は扱いません（参加費は当日、現金・PayPay などで受け取る）。コートの予約は施設側に任せます。
+
+Cloudflare Workers と D1 だけで動きます（画面はサーバーで組み立てる HTML。ビルド不要）。
+
+## できること
+
+**参加者**
+- イベント一覧・詳細を見る（`/`、`/e/<id>`）
+- 名前・メール・電話（任意）・経験・連絡事項で申し込む。定員を超えたら自動でキャンセル待ち
+- 申込み後のページ（`/r/<token>`）で内容の確認と取り消し。取り消すとキャンセル待ちが申込み順に繰り上がる
+
+**主催者**（`/admin`、パスワードでログイン）
+- イベントの作成・編集（日時、会場、対象レベル、定員、参加費、支払い方法、締切、内容、状態：下書き／受付中／受付終了／中止、満員時のキャンセル待ちの有無）
+- 参加者一覧、主催者側での取り消し、CSV 出力（Excel で開ける）
+- 定員を増やすとキャンセル待ちを自動で繰り上げ
+
+**守っていること**
+- 同時に申し込まれても定員を超えない（数えて決めるのを1つの SQL で行う）
+- 同じイベントに同じメールで二重に申し込めない
+- 入力はすべてエスケープ、別サイトからのフォーム送信は拒否、ボット対策（隠し項目、任意で Turnstile）
+- CSV は Excel の数式として解釈されないようにする
+
+**確認メール**（任意）：`MAIL_ENABLED=true` と `MAIL_FROM` を設定すると、Cloudflare Email Service で申込み・繰り上げ・取り消し・中止のメールを送る。未設定なら送らない（申込み後のページの URL を保存してもらう）。
+
+## 手元で動かす
+
+```bash
+npm install
+cp .dev.vars.example .dev.vars        # ADMIN_PASSWORD を決める
+npm run db:migrate:local
+npm run dev                            # http://localhost:8787 、主催者は /admin
+npm test                               # miniflare と D1 でのテスト
+```
+
+## 公開の手順（初回）
+
+1. `npx wrangler d1 create spolynks-events` を実行し、出た `database_id` を `wrangler.jsonc` に入れる
+2. `npm run db:migrate:remote`
+3. `npx wrangler secret put ADMIN_PASSWORD`
+4. `npm run deploy`（または Cloudflare の Workers Builds でこのリポジトリの `main` をつなぐ）
+5. 独自ドメイン（例 `events.spolynks.com`）を Worker に割り当て、変数 `PUBLIC_ORIGIN` に設定
+6. メールを送るなら、Email Service で送信元ドメインを設定し、`MAIL_ENABLED=true`、`MAIL_FROM="Spolynks <noreply@spolynks.com>"` を設定
+
+## 構成
+
+| 場所 | 内容 |
+|---|---|
+| `src/worker.js` | 入口とルーティング、入力の検証、主催者ログイン |
+| `src/db.js` | D1 の読み書き（申込み、取り消し、繰り上げ） |
+| `src/views.js` | 画面 |
+| `src/mail.js` | 確認メール |
+| `migrations/` | D1 の移行ファイル（適用済みのファイルは変えない。続きの番号で足す） |
+| `public/` | ロゴ・アイコン |
+| `tests/` | テスト（`node:test` と miniflare） |

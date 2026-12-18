@@ -1,0 +1,282 @@
+// Spolynks イベント予約（主催者と参加者をつなぐ申込み受付）。決済は扱わない。
+import * as db from './db.js';
+import * as v from './views.js';
+import { sendMail } from './mail.js';
+import { EMAIL_RE, normEmail, clean, oneLine, nowJst, isLocalDateTime, safeEqual, hmac, getCookie, csvCell } from './util.js';
+
+const SESSION_COOKIE = 'se_admin';
+const SESSION_HOURS = 12;
+
+const SECURITY_HEADERS = {
+  'X-Content-Type-Options': 'nosniff',
+  'Referrer-Policy': 'strict-origin-when-cross-origin',
+  'X-Frame-Options': 'DENY',
+  'Content-Security-Policy':
+    "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src https://challenges.cloudflare.com; frame-src https://challenges.cloudflare.com; img-src 'self' data:; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
+};
+
+const html = (body, status = 200, headers = {}) =>
+  new Response(body, { status, headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', ...SECURITY_HEADERS, ...headers } });
+const redirect = (to, headers = {}) => new Response(null, { status: 303, headers: { Location: to, ...SECURITY_HEADERS, ...headers } });
+const page = ({ html: body, status }) => html(body, status);
+const notFound = () => page(v.messagePage('ページが見つかりません', 'URLをご確認ください。', 404));
+
+function origin(env, url) {
+  return String(env.PUBLIC_ORIGIN || url.origin).replace(/\/+$/, '');
+}
+
+/* ---------- 主催者ログイン（ADMIN_PASSWORD を秘密として設定する） ---------- */
+
+async function sessionValue(env, exp) {
+  return `${exp}.${await hmac(`session:${env.ADMIN_PASSWORD}`, String(exp))}`;
+}
+async function isAdmin(request, env) {
+  if (!env.ADMIN_PASSWORD) return false;
+  const raw = getCookie(request, SESSION_COOKIE);
+  if (!raw) return false;
+  const exp = Number(raw.split('.')[0]);
+  if (!Number.isFinite(exp) || exp < Date.now()) return false;
+  return safeEqual(raw, await sessionValue(env, exp));
+}
+function cookie(value, maxAge, secure) {
+  return `${SESSION_COOKIE}=${encodeURIComponent(value)}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${maxAge}${secure ? '; Secure' : ''}`;
+}
+
+/* ---------- 入力の検証 ---------- */
+
+function parseEventForm(f) {
+  const s = (k, max) => oneLine(f.get(k), max);
+  const data = {
+    title: s('title', 100),
+    starts_at: s('starts_at', 16),
+    ends_at: s('ends_at', 16) || null,
+    apply_deadline: s('apply_deadline', 16) || null,
+    venue_name: s('venue_name', 100),
+    venue_address: s('venue_address', 200),
+    venue_url: s('venue_url', 300),
+    level: s('level', 40),
+    capacity: Number.parseInt(f.get('capacity'), 10),
+    fee_yen: Number.parseInt(f.get('fee_yen') || '0', 10),
+    payment_note: s('payment_note', 100),
+    description: clean(f.get('description'), 4000),
+    status: s('status', 20) || 'draft',
+    waitlist_enabled: f.get('waitlist_enabled') === '0' ? 0 : 1,
+  };
+  let error = '';
+  if (!data.title) error = 'タイトルを入れてください。';
+  else if (!isLocalDateTime(data.starts_at)) error = '開始日時を入れてください。';
+  else if (data.ends_at && (!isLocalDateTime(data.ends_at) || data.ends_at <= data.starts_at)) error = '終了は開始より後にしてください。';
+  else if (data.apply_deadline && (!isLocalDateTime(data.apply_deadline) || data.apply_deadline > data.starts_at)) error = '申込み締切は開始より前にしてください。';
+  else if (!data.venue_name) error = '会場名を入れてください。';
+  else if (!Number.isInteger(data.capacity) || data.capacity < 1 || data.capacity > 500) error = '定員は1〜500で入れてください。';
+  else if (!Number.isInteger(data.fee_yen) || data.fee_yen < 0) error = '参加費は0以上の数で入れてください。';
+  else if (!['draft', 'open', 'closed', 'cancelled'].includes(data.status)) error = '状態が正しくありません。';
+  else if (data.venue_url && !/^https?:\/\//.test(data.venue_url)) error = '会場のURLは http:// か https:// で始めてください。';
+  return { data, error };
+}
+
+function parseApplyForm(f) {
+  const values = {
+    name: oneLine(f.get('name'), 60),
+    email: normEmail(oneLine(f.get('email'), 120)),
+    phone: oneLine(f.get('phone'), 20),
+    level: oneLine(f.get('level'), 40),
+    note: clean(f.get('note'), 500),
+  };
+  let error = '';
+  if (!values.name) error = 'お名前を入れてください。';
+  else if (!EMAIL_RE.test(values.email)) error = 'メールアドレスを正しく入れてください。';
+  else if (values.phone && !/^[0-9+\-() ]{6,20}$/.test(values.phone)) error = '電話番号は数字とハイフンで入れてください。';
+  return { values, error };
+}
+
+async function verifyTurnstile(env, f, request) {
+  if (!env.TURNSTILE_SECRET_KEY) return true;
+  const body = new FormData();
+  body.append('secret', env.TURNSTILE_SECRET_KEY);
+  body.append('response', String(f.get('cf-turnstile-response') || ''));
+  const ip = request.headers.get('CF-Connecting-IP');
+  if (ip) body.append('remoteip', ip);
+  try {
+    const r = await fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify', { method: 'POST', body });
+    return !!(await r.json()).success;
+  } catch {
+    return false;
+  }
+}
+
+async function waitlistPosition(env, reg) {
+  if (reg.status !== 'waitlisted') return 0;
+  const r = await env.DB.prepare(`SELECT COUNT(*) AS n FROM registrations WHERE event_id = ? AND status = 'waitlisted' AND seq <= ?`).bind(reg.event_id, reg.seq).first();
+  return r.n;
+}
+
+function notifyPromoted(env, ctx, base, event, promoted) {
+  for (const r of promoted) ctx.waitUntil(sendMail(env, r.email, 'promoted', event, r, `${base}/r/${r.manage_token}`));
+}
+
+/* ---------- ルーティング ---------- */
+
+export default {
+  async fetch(request, env, ctx) {
+    try {
+      return await route(request, env, ctx);
+    } catch (e) {
+      console.error('unhandled', String(e?.stack || e).slice(0, 500));
+      return page(v.messagePage('エラーが起きました', '時間をおいてもう一度お試しください。', 500));
+    }
+  },
+};
+
+async function route(request, env, ctx) {
+  const url = new URL(request.url);
+  const path = url.pathname.replace(/\/+$/, '') || '/';
+  const method = request.method;
+  const base = origin(env, url);
+  const secure = url.protocol === 'https:';
+  let m;
+
+  if (method === 'POST') {
+    // 別サイトからのフォーム送信を受けない
+    const o = request.headers.get('Origin');
+    if (o && o !== url.origin) return new Response('Forbidden', { status: 403 });
+  }
+
+  /* 公開ページ */
+  if (path === '/' && method === 'GET') return html(v.publicListPage(await db.listPublicEvents(env.DB)));
+
+  if ((m = path.match(/^\/e\/([a-z0-9]{4,20})$/)) && method === 'GET') {
+    const e = await db.getEvent(env.DB, m[1]);
+    if (!e || e.status === 'draft') return notFound();
+    return html(v.eventPage(e, { now: nowJst(), turnstileSiteKey: env.TURNSTILE_SITE_KEY || '' }));
+  }
+
+  if ((m = path.match(/^\/e\/([a-z0-9]{4,20})\/apply$/)) && method === 'POST') {
+    const e = await db.getEvent(env.DB, m[1]);
+    if (!e || e.status === 'draft') return notFound();
+    const f = await request.formData();
+    const { values, error } = parseApplyForm(f);
+    const again = (msg, status = 400) => html(v.eventPage(e, { now: nowJst(), error: msg, values, turnstileSiteKey: env.TURNSTILE_SITE_KEY || '' }), status);
+    if (f.get('website')) return again('送信できませんでした。'); // ボット対策
+    const blocker = v.applyBlocker(e, nowJst());
+    if (blocker) return again(blocker, 409);
+    if (error) return again(error);
+    if (!(await verifyTurnstile(env, f, request))) return again('確認に失敗しました。もう一度お試しください。');
+    const r = await db.register(env.DB, e, values);
+    if (!r.ok) {
+      if (r.reason === 'duplicate') return again('このメールアドレスでは、すでに申し込まれています。申込み時のURLから内容を確認できます。', 409);
+      return again(r.reason === 'full' ? '満員のため受付を終了しました。' : '受付は終了しました。', 409);
+    }
+    const reg = r.registration;
+    const mail = await sendMail(env, reg.email, reg.status, e, reg, `${base}/r/${reg.manage_token}`);
+    return redirect(`/r/${reg.manage_token}?done=apply&mail=${mail === 'sent' ? 1 : 0}`);
+  }
+
+  if ((m = path.match(/^\/r\/([a-z0-9]{20,40})$/)) && method === 'GET') {
+    const reg = await db.getRegistrationByToken(env.DB, m[1]);
+    if (!reg) return notFound();
+    const e = await db.getEvent(env.DB, reg.event_id);
+    const done = url.searchParams.get('done');
+    return html(
+      v.registrationPage(reg, e, {
+        justApplied: done === 'apply',
+        justCancelled: done === 'cancel',
+        position: await waitlistPosition(env, reg),
+        mailState: url.searchParams.get('mail') === '1' ? 'sent' : '',
+      }),
+      200,
+      { 'X-Robots-Tag': 'noindex' },
+    );
+  }
+
+  if ((m = path.match(/^\/r\/([a-z0-9]{20,40})\/cancel$/)) && method === 'POST') {
+    const reg = await db.getRegistrationByToken(env.DB, m[1]);
+    if (!reg) return notFound();
+    const e = await db.getEvent(env.DB, reg.event_id);
+    const { changed, promoted } = await db.cancelRegistration(env.DB, reg, 'participant');
+    if (changed) {
+      ctx.waitUntil(sendMail(env, reg.email, 'cancelled', e, reg, ''));
+      notifyPromoted(env, ctx, base, e, promoted);
+    }
+    return redirect(`/r/${reg.manage_token}?done=cancel`);
+  }
+
+  /* 主催者 */
+  if (path === '/admin/login') {
+    if (!env.ADMIN_PASSWORD) return page(v.messagePage('準備中', '主催者のパスワードが設定されていません。', 503));
+    if (method === 'GET') return html(v.adminLoginPage());
+    if (method === 'POST') {
+      const f = await request.formData();
+      if (!(await safeEqual(String(f.get('password') || ''), env.ADMIN_PASSWORD))) {
+        await new Promise((r) => setTimeout(r, 800));
+        return html(v.adminLoginPage('パスワードが違います。'), 401);
+      }
+      const exp = Date.now() + SESSION_HOURS * 3600 * 1000;
+      return redirect('/admin', { 'Set-Cookie': cookie(await sessionValue(env, exp), SESSION_HOURS * 3600, secure) });
+    }
+  }
+  if (path === '/admin/logout' && method === 'POST') return redirect('/admin/login', { 'Set-Cookie': cookie('', 0, secure) });
+
+  if (path === '/admin' || path.startsWith('/admin/')) {
+    if (!(await isAdmin(request, env))) return redirect('/admin/login');
+    const H = { 'X-Robots-Tag': 'noindex' };
+
+    if (path === '/admin' && method === 'GET') return html(v.adminListPage(await db.listAllEvents(env.DB)), 200, H);
+    if (path === '/admin/events/new' && method === 'GET') return html(v.adminEventForm(null), 200, H);
+    if (path === '/admin/events' && method === 'POST') {
+      const { data, error } = parseEventForm(await request.formData());
+      if (error) return html(v.adminEventForm(data, { error }), 400, H);
+      const id = await db.createEvent(env.DB, data);
+      return redirect(`/admin/events/${id}?flash=created`);
+    }
+    if ((m = path.match(/^\/admin\/events\/([a-z0-9]{4,20})$/))) {
+      const e = await db.getEvent(env.DB, m[1]);
+      if (!e) return notFound();
+      if (method === 'GET') {
+        const flash = { created: 'イベントを作りました。', saved: '保存しました。', cancelled: '申込みを取り消しました。' }[url.searchParams.get('flash')] || '';
+        return html(v.adminEventPage(e, await db.listRegistrations(env.DB, e.id), { origin: base, flash }), 200, H);
+      }
+      if (method === 'POST') {
+        const { data, error } = parseEventForm(await request.formData());
+        if (error) return html(v.adminEventForm({ ...data, id: e.id }, { error }), 400, H);
+        const { promoted } = await db.updateEvent(env.DB, e.id, data);
+        const fresh = await db.getEvent(env.DB, e.id);
+        notifyPromoted(env, ctx, base, fresh, promoted);
+        if (e.status !== 'cancelled' && data.status === 'cancelled') {
+          for (const r of await db.listRegistrations(env.DB, e.id))
+            if (r.status !== 'cancelled') ctx.waitUntil(sendMail(env, r.email, 'event_cancelled', fresh, r, ''));
+        }
+        return redirect(`/admin/events/${e.id}?flash=saved`);
+      }
+    }
+    if ((m = path.match(/^\/admin\/events\/([a-z0-9]{4,20})\/edit$/)) && method === 'GET') {
+      const e = await db.getEvent(env.DB, m[1]);
+      return e ? html(v.adminEventForm(e), 200, H) : notFound();
+    }
+    if ((m = path.match(/^\/admin\/events\/([a-z0-9]{4,20})\/registrations\.csv$/)) && method === 'GET') {
+      const e = await db.getEvent(env.DB, m[1]);
+      if (!e) return notFound();
+      const regs = await db.listRegistrations(env.DB, e.id);
+      const label = { confirmed: '参加確定', waitlisted: 'キャンセル待ち', cancelled: '取り消し' };
+      const lines = [['申込み順', '状態', '名前', 'メール', '電話', '経験', '連絡事項', '申込み日時(UTC)'], ...regs.map((r) => [r.seq, label[r.status], r.name, r.email, r.phone, r.level, r.note, r.created_at])];
+      const csv = '\uFEFF' + lines.map((l) => l.map(csvCell).join(',')).join('\r\n') + '\r\n';
+      return new Response(csv, {
+        headers: { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': `attachment; filename="registrations-${e.id}.csv"`, 'Cache-Control': 'no-store', ...SECURITY_HEADERS },
+      });
+    }
+    if ((m = path.match(/^\/admin\/registrations\/([a-z0-9]{8,20})\/cancel$/)) && method === 'POST') {
+      const reg = await env.DB.prepare('SELECT * FROM registrations WHERE id = ?').bind(m[1]).first();
+      if (!reg) return notFound();
+      const e = await db.getEvent(env.DB, reg.event_id);
+      const { changed, promoted } = await db.cancelRegistration(env.DB, reg, 'organizer');
+      if (changed) {
+        ctx.waitUntil(sendMail(env, reg.email, 'cancelled', e, reg, ''));
+        notifyPromoted(env, ctx, base, e, promoted);
+      }
+      return redirect(`/admin/events/${reg.event_id}?flash=cancelled`);
+    }
+    return notFound();
+  }
+
+  return notFound();
+}

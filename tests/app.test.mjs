@@ -1,0 +1,173 @@
+// Workers の実行環境（miniflare）と D1 で動かすテスト
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { Miniflare } from 'miniflare';
+
+const root = fileURLToPath(new URL('..', import.meta.url));
+let mf, DB, cookie;
+const BASE = 'https://events.test';
+
+before(async () => {
+  mf = new Miniflare({
+    modules: true,
+    scriptPath: `${root}src/worker.js`,
+    modulesRoot: root,
+    modulesRules: [{ type: 'ESModule', include: ['**/*.js'] }],
+    compatibilityDate: '2026-05-15',
+    d1Databases: ['DB'],
+    bindings: { ADMIN_PASSWORD: 'secret-pass' },
+  });
+  DB = await mf.getD1Database('DB');
+  const sql = readFileSync(`${root}migrations/0001_init.sql`, 'utf8').replace(/--[^\n]*/g, '');
+  for (const stmt of sql.split(';').map((s) => s.trim()).filter(Boolean)) await DB.prepare(stmt).run();
+});
+after(() => mf?.dispose());
+
+const req = (path, init = {}) => mf.dispatchFetch(BASE + path, { redirect: 'manual', ...init });
+const form = (obj) => new URLSearchParams(obj);
+const post = (path, obj, headers = {}) => req(path, { method: 'POST', body: form(obj), headers: { 'Content-Type': 'application/x-www-form-urlencoded', ...headers } });
+const adminPost = (path, obj) => post(path, obj, { Cookie: cookie });
+
+const EVENT = {
+  title: '初心者〜中級者 レベル別プレー会',
+  starts_at: '2099-01-17T13:00',
+  ends_at: '2099-01-17T15:00',
+  apply_deadline: '',
+  venue_name: 'テストコート',
+  venue_address: '東京都',
+  venue_url: '',
+  level: '初心者〜中級者',
+  capacity: '2',
+  fee_yen: '3000',
+  payment_note: '当日現金またはPayPay',
+  description: '動きやすい服装で',
+  status: 'open',
+  waitlist_enabled: '1',
+};
+let eventId;
+
+test('主催者画面はログインが要る', async () => {
+  const r = await req('/admin');
+  assert.equal(r.status, 303);
+  assert.equal(r.headers.get('Location'), '/admin/login');
+  const bad = await post('/admin/login', { password: 'wrong' });
+  assert.equal(bad.status, 401);
+});
+
+test('ログインしてイベントを作る', async () => {
+  const r = await post('/admin/login', { password: 'secret-pass' });
+  assert.equal(r.status, 303);
+  cookie = r.headers.get('Set-Cookie').split(';')[0];
+  assert.match(r.headers.get('Set-Cookie'), /HttpOnly/);
+  const bad = await adminPost('/admin/events', { ...EVENT, title: '' });
+  assert.equal(bad.status, 400);
+  const c = await adminPost('/admin/events', EVENT);
+  assert.equal(c.status, 303);
+  eventId = c.headers.get('Location').match(/\/admin\/events\/([a-z0-9]+)/)[1];
+  const list = await (await req('/')).text();
+  assert.match(list, /レベル別プレー会/);
+  assert.match(list, /残り2枠/);
+});
+
+test('下書きは公開されない', async () => {
+  const c = await adminPost('/admin/events', { ...EVENT, title: '下書きイベント', status: 'draft' });
+  const id = c.headers.get('Location').match(/\/admin\/events\/([a-z0-9]+)/)[1];
+  assert.equal((await req(`/e/${id}`)).status, 404);
+  assert.doesNotMatch(await (await req('/')).text(), /下書きイベント/);
+});
+
+const apply = (name, email, extra = {}) => post(`/e/${eventId}/apply`, { name, email, phone: '090-1234-5678', level: '初級', note: '', website: '', ...extra });
+const tokenOf = (r) => r.headers.get('Location').match(/\/r\/([a-z0-9]+)/)[1];
+let t1, t3;
+
+test('申込み：定員までは確定、超えたらキャンセル待ち', async () => {
+  const r1 = await apply('山田 太郎', 'Taro@example.com');
+  assert.equal(r1.status, 303);
+  t1 = tokenOf(r1);
+  const page1 = await (await req(`/r/${t1}?done=apply`)).text();
+  assert.match(page1, /参加が確定しました/);
+
+  const dup = await apply('山田 太郎', 'taro@example.com');
+  assert.equal(dup.status, 409);
+  assert.match(await dup.text(), /すでに申し込まれています/);
+
+  await apply('佐藤 花子', 'hanako@example.com');
+  const r3 = await apply('鈴木 一郎', 'ichiro@example.com');
+  t3 = tokenOf(r3);
+  const page3 = await (await req(`/r/${t3}?done=apply`)).text();
+  assert.match(page3, /キャンセル待ち（1番目）/);
+  assert.match(await (await req(`/e/${eventId}`)).text(), /キャンセル待ち受付中/);
+});
+
+test('入力の誤りとボット対策', async () => {
+  assert.equal((await apply('', 'x@example.com')).status, 400);
+  assert.equal((await apply('名前', 'not-an-email')).status, 400);
+  assert.equal((await apply('ボット', 'bot@example.com', { website: 'http://spam' })).status, 400);
+});
+
+test('別サイトからの送信は受けない', async () => {
+  const r = await post(`/e/${eventId}/apply`, { name: 'x', email: 'x@example.com' }, { Origin: 'https://evil.example' });
+  assert.equal(r.status, 403);
+});
+
+test('取り消すとキャンセル待ちが繰り上がる', async () => {
+  const r = await post(`/r/${t1}/cancel`, {});
+  assert.equal(r.status, 303);
+  assert.match(await (await req(`/r/${t1}`)).text(), /取り消し済み/);
+  assert.match(await (await req(`/r/${t3}`)).text(), /参加確定/);
+  const again = await apply('山田 太郎', 'taro@example.com');
+  assert.equal(again.status, 303, '取り消した人は申し込み直せる');
+});
+
+test('同時に申し込んでも定員を超えない', async () => {
+  const c = await adminPost('/admin/events', { ...EVENT, title: '同時テスト', capacity: '3', waitlist_enabled: '0' });
+  const id = c.headers.get('Location').match(/\/admin\/events\/([a-z0-9]+)/)[1];
+  const rs = await Promise.all(
+    Array.from({ length: 8 }, (_, i) => post(`/e/${id}/apply`, { name: `人${i}`, email: `p${i}@example.com`, website: '' })),
+  );
+  assert.equal(rs.filter((r) => r.status === 303).length, 3);
+  const n = await DB.prepare(`SELECT COUNT(*) AS n FROM registrations WHERE event_id = ? AND status = 'confirmed'`).bind(id).first();
+  assert.equal(n.n, 3);
+  assert.match(await (await req(`/e/${id}`)).text(), /満員のため受付を終了しました/);
+});
+
+test('締切を過ぎたら受け付けない', async () => {
+  const c = await adminPost('/admin/events', { ...EVENT, title: '過去', starts_at: '2020-01-01T10:00', ends_at: '' });
+  const id = c.headers.get('Location').match(/\/admin\/events\/([a-z0-9]+)/)[1];
+  const r = await post(`/e/${id}/apply`, { name: 'x', email: 'late@example.com', website: '' });
+  assert.equal(r.status, 409);
+});
+
+test('主催者：参加者一覧・CSV・取り消し・定員の変更で繰り上げ', async () => {
+  const pageHtml = await (await req(`/admin/events/${eventId}`, { headers: { Cookie: cookie } })).text();
+  assert.match(pageHtml, /佐藤 花子/);
+  const bytes = new Uint8Array(await (await req(`/admin/events/${eventId}/registrations.csv`, { headers: { Cookie: cookie } })).arrayBuffer());
+  assert.deepEqual([...bytes.slice(0, 3)], [0xef, 0xbb, 0xbf], 'Excel で文字化けしないよう BOM を付ける');
+  const csv = new TextDecoder().decode(bytes);
+  assert.match(csv, /^申込み順,状態,名前/);
+  assert.match(csv, /hanako@example.com/);
+
+  // 今は確定2（花子・一郎）、キャンセル待ち1（太郎の再申込み）
+  const w = await DB.prepare(`SELECT id FROM registrations WHERE event_id = ? AND status = 'waitlisted'`).bind(eventId).all();
+  assert.equal(w.results.length, 1);
+  const s = await adminPost(`/admin/events/${eventId}`, { ...EVENT, capacity: '3' });
+  assert.equal(s.status, 303);
+  const after = await DB.prepare('SELECT status FROM registrations WHERE id = ?').bind(w.results[0].id).first();
+  assert.equal(after.status, 'confirmed');
+
+  const h = await DB.prepare(`SELECT id FROM registrations WHERE event_id = ? AND email = 'hanako@example.com'`).bind(eventId).first();
+  const c = await adminPost(`/admin/registrations/${h.id}/cancel`, {});
+  assert.equal(c.status, 303);
+  const row = await DB.prepare('SELECT status, cancelled_by FROM registrations WHERE id = ?').bind(h.id).first();
+  assert.deepEqual({ ...row }, { status: 'cancelled', cancelled_by: 'organizer' });
+});
+
+test('HTML に入れる値はエスケープする', async () => {
+  const c = await adminPost('/admin/events', { ...EVENT, title: '<script>alert(1)</script>' });
+  const id = c.headers.get('Location').match(/\/admin\/events\/([a-z0-9]+)/)[1];
+  const body = await (await req(`/e/${id}`)).text();
+  assert.doesNotMatch(body, /<script>alert/);
+  assert.match(body, /&lt;script&gt;/);
+});
