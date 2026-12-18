@@ -57,7 +57,6 @@ function parseEventForm(f) {
     level: s('level', 40),
     capacity: Number.parseInt(f.get('capacity'), 10),
     fee_yen: Number.parseInt(f.get('fee_yen') || '0', 10),
-    payment_note: s('payment_note', 100),
     description: clean(f.get('description'), 4000),
     status: s('status', 20) || 'draft',
     waitlist_enabled: f.get('waitlist_enabled') === '0' ? 0 : 1,

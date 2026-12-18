@@ -1,6 +1,9 @@
 // 画面（サーバーで HTML を組み立てる。JS なしで動く）
 import { esc, fmtRange, fmtDateTime, yen } from './util.js';
 
+/** 決済は準備中（あとで Stripe Connect をつなぐ） */
+export const PAY_NOTE = 'お支払い方法は準備中です。決まりしだいお知らせします。';
+
 const CSS = `
 :root{--navy:#092742;--white:#FEFFFA;--lime:#D2FA00;--gray:#6B7C93;--line:#dde3ea;--red:#b42318}
 *{box-sizing:border-box}
@@ -114,7 +117,7 @@ ${error ? `<div class="notice err">${esc(error)}</div>` : ''}
 <div class="f"><label for="note">主催者への連絡（任意）</label><textarea id="note" name="note" maxlength="500">${v('note')}</textarea></div>
 <div class="hp" aria-hidden="true"><label for="website">website</label><input id="website" name="website" tabindex="-1" autocomplete="off"></div>
 ${turnstileSiteKey ? `<div class="f"><div class="cf-turnstile" data-sitekey="${esc(turnstileSiteKey)}"></div></div>` : ''}
-<p class="muted">参加費は当日、会場でお支払いください（${esc(e.payment_note || '現金など')}）。</p>
+<p class="muted">${PAY_NOTE}</p>
 <button class="primary" type="submit">${full ? 'キャンセル待ちで申し込む' : 'この内容で申し込む'}</button>
 </form>`;
   const body = `<div>${seatsBadge(e)}${e.level ? `<span class="badge">${esc(e.level)}</span>` : ''}</div>
@@ -123,7 +126,7 @@ ${turnstileSiteKey ? `<div class="f"><div class="cf-turnstile" data-sitekey="${e
 <dt>日時</dt><dd>${esc(fmtRange(e.starts_at, e.ends_at))}</dd>
 <dt>会場</dt><dd>${esc(e.venue_name)}${e.venue_address ? `<br><span class="muted">${esc(e.venue_address)}</span>` : ''}${e.venue_url ? `<br><a href="${esc(e.venue_url)}" target="_blank" rel="noopener">会場の情報</a>` : ''}</dd>
 <dt>定員</dt><dd>${esc(e.capacity)}名（参加確定 ${esc(e.confirmed_count)}名）</dd>
-<dt>参加費</dt><dd>${esc(yen(e.fee_yen))}${e.payment_note ? `<br><span class="muted">${esc(e.payment_note)}</span>` : ''}</dd>
+<dt>参加費</dt><dd>${esc(yen(e.fee_yen))}<br><span class="muted">${PAY_NOTE}</span></dd>
 ${e.apply_deadline ? `<dt>締切</dt><dd>${esc(fmtDateTime(e.apply_deadline))}</dd>` : ''}
 </dl>
 ${e.description ? `<h2>内容</h2><div class="desc">${esc(e.description)}</div>` : ''}
@@ -158,7 +161,7 @@ export function registrationPage(reg, e, { justApplied = false, justCancelled = 
 <dt>イベント</dt><dd><a href="/e/${esc(e.id)}">${esc(e.title)}</a>${e.status === 'cancelled' ? ' <span class="badge ng">中止</span>' : ''}</dd>
 <dt>日時</dt><dd>${esc(fmtRange(e.starts_at, e.ends_at))}</dd>
 <dt>会場</dt><dd>${esc(e.venue_name)}</dd>
-<dt>参加費</dt><dd>${esc(yen(e.fee_yen))}（${esc(e.payment_note || '当日払い')}）</dd>
+<dt>参加費</dt><dd>${esc(yen(e.fee_yen))}<br><span class="muted">${PAY_NOTE}</span></dd>
 <dt>お名前</dt><dd>${esc(reg.name)}</dd>
 </dl>${bookmark}${cancelForm}`;
   return layout('申込み内容', body, { extraHead: '<meta name="referrer" content="no-referrer">' }).replace('index,follow', 'noindex,nofollow');
@@ -220,7 +223,6 @@ export function adminEventForm(e, { error = '' } = {}) {
 <div class="f"><label for="level">対象レベル</label><input id="level" name="level" maxlength="40" placeholder="初心者〜中級者" value="${v('level')}"></div>
 <div class="row"><div class="f"><label for="capacity">定員<span class="req">必須</span></label><input id="capacity" name="capacity" type="number" min="1" max="500" required value="${v('capacity', 12)}"></div>
 <div class="f"><label for="fee_yen">参加費（円）</label><input id="fee_yen" name="fee_yen" type="number" min="0" max="1000000" value="${v('fee_yen', 0)}"></div></div>
-<div class="f"><label for="payment_note">支払い方法</label><input id="payment_note" name="payment_note" maxlength="100" placeholder="当日現金またはPayPay" value="${v('payment_note')}"></div>
 <div class="f"><label for="description">内容・持ち物など</label><textarea id="description" name="description" maxlength="4000" rows="8">${v('description')}</textarea></div>
 <div class="row"><div class="f"><label for="status">状態</label><select id="status" name="status">${statusOpts}</select></div>
 <div class="f"><label for="waitlist_enabled">満員のとき</label><select id="waitlist_enabled" name="waitlist_enabled"><option value="1"${e?.waitlist_enabled === 0 ? '' : ' selected'}>キャンセル待ちを受け付ける</option><option value="0"${e?.waitlist_enabled === 0 ? ' selected' : ''}>受け付けない</option></select></div></div>

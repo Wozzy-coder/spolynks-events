@@ -41,7 +41,6 @@ const EVENT = {
   level: '初心者〜中級者',
   capacity: '2',
   fee_yen: '3000',
-  payment_note: '当日現金またはPayPay',
   description: '動きやすい服装で',
   status: 'open',
   waitlist_enabled: '1',
@@ -170,4 +169,10 @@ test('HTML に入れる値はエスケープする', async () => {
   const body = await (await req(`/e/${id}`)).text();
   assert.doesNotMatch(body, /<script>alert/);
   assert.match(body, /&lt;script&gt;/);
+});
+
+test('支払い方法は「準備中」と出す', async () => {
+  const body = await (await req(`/e/${eventId}`)).text();
+  assert.match(body, /お支払い方法は準備中です/);
+  assert.doesNotMatch(body, /PayPay|現金/);
 });

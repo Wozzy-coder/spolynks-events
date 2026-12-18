@@ -1,6 +1,7 @@
 // 確認メール（Cloudflare Email Service の send_email バインディング EMAIL）
 // MAIL_ENABLED が 'true' で、EMAIL と MAIL_FROM がそろっているときだけ送る。
 import { esc, fmtRange, yen, EMAIL_RE } from './util.js';
+import { PAY_NOTE } from './views.js';
 
 export function mailReady(env) {
   return env.MAIL_ENABLED === 'true' && !!env.EMAIL && !!sender(env);
@@ -34,7 +35,7 @@ export function buildMail(kind, event, reg, link) {
     '',
     `日時：${fmtRange(event.starts_at, event.ends_at)}`,
     `会場：${event.venue_name}${event.venue_address ? `（${event.venue_address}）` : ''}`,
-    `参加費：${yen(event.fee_yen)}${event.payment_note ? `（${event.payment_note}）` : ''}`,
+    `参加費：${yen(event.fee_yen)}（${PAY_NOTE}）`,
     '',
     kind === 'cancelled' || kind === 'event_cancelled' ? '' : `申込み内容の確認・取り消しはこちら：\n${link}`,
     '',
