@@ -8,17 +8,20 @@
     {
       "binding": "DB",
       "database_name": "spolynks-events",
-      // `wrangler d1 create spolynks-events` で出た ID に差し替える
-      "database_id": "00000000-0000-0000-0000-000000000000",
+      // 本番の D1（`wrangler d1 create spolynks-events` で作成）
+      "database_id": "cf7751cb-82ae-4668-89f6-26a7e3a698b8",
       "migrations_dir": "migrations"
     }
   ],
   // 確認メール（Cloudflare Email Service）。MAIL_ENABLED を "true" にし、MAIL_FROM を設定すると送る。
   "send_email": [{ "name": "EMAIL" }],
+  // 独自ドメイン
+  "routes": [{ "pattern": "events.spolynks.com", "custom_domain": true }],
+  "vars": { "PUBLIC_ORIGIN": "https://events.spolynks.com" },
   "keep_vars": true,
   "observability": { "enabled": true }
   // 秘密（ダッシュボードか `wrangler secret put` で設定）:
   //   ADMIN_PASSWORD            主催者画面のパスワード（必須）
   //   TURNSTILE_SECRET_KEY      任意。設定すると申込みフォームでボット確認をする（TURNSTILE_SITE_KEY も設定）
-  // 変数: PUBLIC_ORIGIN（例 https://events.spolynks.com）、MAIL_ENABLED、MAIL_FROM、MAIL_REPLY_TO、TURNSTILE_SITE_KEY
+  // 変数: PUBLIC_ORIGIN（上の vars で設定）、MAIL_ENABLED、MAIL_FROM、MAIL_REPLY_TO、TURNSTILE_SITE_KEY
 }
