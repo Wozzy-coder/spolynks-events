@@ -34,13 +34,17 @@ npm run dev                            # http://localhost:8787 、主催者は /
 npm test                               # miniflare と D1 でのテスト
 ```
 
-## 公開の手順（初回）
+## 公開
 
-1. `npx wrangler d1 create spolynks-events` を実行し、出た `database_id` を `wrangler.jsonc` に入れる
+本番は `https://events.spolynks.com`（D1 はアジア（APAC）に置いた）。2回目からはコードを直して `npm run deploy` だけでよい。移行ファイルを足したときは先に `npm run db:migrate:remote`。
+
+### 初回の手順（記録）
+
+1. `npx wrangler d1 create spolynks-events --location apac` を実行し、出た `database_id` を `wrangler.jsonc` に入れる
 2. `npm run db:migrate:remote`
-3. `npx wrangler secret put ADMIN_PASSWORD`
+3. `ADMIN_PASSWORD` を秘密として設定（ダッシュボードの「設定 → 変数とシークレット」か `npx wrangler secret put ADMIN_PASSWORD`）
 4. `npm run deploy`（または Cloudflare の Workers Builds でこのリポジトリの `main` をつなぐ）
-5. 独自ドメイン（例 `events.spolynks.com`）を Worker に割り当て、変数 `PUBLIC_ORIGIN` に設定
+5. 独自ドメイン `events.spolynks.com` と変数 `PUBLIC_ORIGIN` は `wrangler.jsonc`（`routes` と `vars`）に書いてあり、`npm run deploy` で設定される
 6. メールを送るなら、Email Service で送信元ドメインを設定し、`MAIL_ENABLED=true`、`MAIL_FROM="Spolynks <noreply@spolynks.com>"` を設定
 
 ## 構成
@@ -52,5 +56,6 @@ npm test                               # miniflare と D1 でのテスト
 | `src/views.js` | 画面 |
 | `src/mail.js` | 確認メール |
 | `migrations/` | D1 の移行ファイル（適用済みのファイルは変えない。続きの番号で足す） |
-| `public/` | ロゴ・アイコン |
+| `src/static.js` | ロゴ・アイコンを Worker から配る |
+| `public/` | ロゴ・アイコンの元ファイル（`src/static.js` が読み込む。足すときは `src/static.js` にも書く） |
 | `tests/` | テスト（`node:test` と miniflare） |

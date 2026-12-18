@@ -3,13 +3,17 @@
   "name": "spolynks-events",
   "main": "src/worker.js",
   "compatibility_date": "2026-05-15",
-  "assets": { "directory": "./public" },
+  // ロゴ・アイコン（public/）は src/static.js で読み込んで Worker から配る
+  "rules": [
+    { "type": "Text", "globs": ["**/*.svg"], "fallthrough": true },
+    { "type": "Data", "globs": ["**/*.png"], "fallthrough": true }
+  ],
   "d1_databases": [
     {
       "binding": "DB",
       "database_name": "spolynks-events",
       // 本番の D1（`wrangler d1 create spolynks-events` で作成）
-      "database_id": "cf7751cb-82ae-4668-89f6-26a7e3a698b8",
+      "database_id": "889f4e47-8b6c-4277-a818-5ce49bee6ae0",
       "migrations_dir": "migrations"
     }
   ],

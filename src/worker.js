@@ -2,6 +2,7 @@
 import * as db from './db.js';
 import * as v from './views.js';
 import { sendMail } from './mail.js';
+import { serveStatic } from './static.js';
 import { EMAIL_RE, normEmail, clean, oneLine, nowJst, isLocalDateTime, safeEqual, hmac, getCookie, csvCell } from './util.js';
 
 const SESSION_COOKIE = 'se_admin';
@@ -134,6 +135,9 @@ async function route(request, env, ctx) {
   const base = origin(env, url);
   const secure = url.protocol === 'https:';
   let m;
+
+  const file = serveStatic(path, method);
+  if (file) return file;
 
   if (method === 'POST') {
     // 別サイトからのフォーム送信を受けない

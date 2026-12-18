@@ -14,7 +14,11 @@ before(async () => {
     modules: true,
     scriptPath: `${root}src/worker.js`,
     modulesRoot: root,
-    modulesRules: [{ type: 'ESModule', include: ['**/*.js'] }],
+    modulesRules: [
+      { type: 'ESModule', include: ['**/*.js'] },
+      { type: 'Text', include: ['**/*.svg'] },
+      { type: 'Data', include: ['**/*.png'] },
+    ],
     compatibilityDate: '2026-05-15',
     d1Databases: ['DB'],
     bindings: { ADMIN_PASSWORD: 'secret-pass' },
@@ -175,4 +179,16 @@ test('支払い方法は「準備中」と出す', async () => {
   const body = await (await req(`/e/${eventId}`)).text();
   assert.match(body, /お支払い方法は準備中です/);
   assert.doesNotMatch(body, /PayPay|現金/);
+});
+
+test('ロゴ・アイコンを Worker から配る', async () => {
+  const svg = await req('/logo-on-navy.svg');
+  assert.equal(svg.status, 200);
+  assert.equal(svg.headers.get('Content-Type'), 'image/svg+xml');
+  assert.equal(await svg.text(), readFileSync(`${root}public/logo-on-navy.svg`, 'utf8'));
+  const png = await req('/apple-touch-icon.png');
+  assert.equal(png.status, 200);
+  assert.equal(png.headers.get('Content-Type'), 'image/png');
+  assert.deepEqual(Buffer.from(await png.arrayBuffer()), readFileSync(`${root}public/apple-touch-icon.png`));
+  assert.equal((await req('/favicon.svg')).status, 200);
 });
