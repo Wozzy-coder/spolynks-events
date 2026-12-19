@@ -433,7 +433,7 @@ test('確認メール：帯つきの見た目、値はエスケープ、取り�
   const ev = { title: '<b>テスト</b>', starts_at: '2099-12-25T13:00', ends_at: '2099-12-25T15:00', venue_name: '東京都世田谷区', venue_address: '', fee_yen: 3000 };
   const reg = { name: '山田 "太郎"' };
   const m = buildMail('confirmed', ev, reg, 'https://events.spolynks.com/r/abc', 'https://events.spolynks.com');
-  assert.equal(m.subject, '【Spolynks】参加が確定しました：<b>テスト</b>');
+  assert.equal(m.subject, '【Spolynk Spot】参加が確定しました：<b>テスト</b>');
   assert.match(m.html, /<img src="https:\/\/events\.spolynks\.com\/logo-on-navy\.png"/);
   assert.match(m.html, /background:#D2FA00[^>]*>参加が確定しました</);
   assert.match(m.html, /href="https:\/\/events\.spolynks\.com\/r\/abc"[^>]*>申込み内容を見る</);
@@ -602,7 +602,7 @@ test('作った人へのメール：「イベントを管理する」だけを�
   const { buildMail } = await import('../src/mail.js');
   const ev = { title: '練習会', starts_at: '2099-07-01T10:00', ends_at: '2099-07-01T12:00', venue_name: '世田谷公園', venue_address: '', fee_yen: 0 };
   const mm = buildMail('event_created', ev, { name: '佐藤 花子' }, 'https://events.spolynks.com/m/tok', 'https://events.spolynks.com');
-  assert.equal(mm.subject, '【Spolynks】イベントを作成しました：練習会');
+  assert.equal(mm.subject, '【Spolynk Spot】イベントを作成しました：練習会');
   assert.match(mm.html, /href="https:\/\/events\.spolynks\.com\/m\/tok"[^>]*>イベントを管理する</);
   assert.doesNotMatch(mm.html, /キャンセルする/);
   assert.match(mm.text, /イベントの管理はこちら：\nhttps:\/\/events\.spolynks\.com\/m\/tok/);
@@ -667,7 +667,7 @@ test('公開範囲：限定公開は一覧に出ず、URL を知っている人�
   // 作成画面には公開範囲があり、初めは公開
   for (const f of [await (await req('/new')).text(), await (await req('/admin/events/new', { headers: { Cookie: cookie } })).text()]) {
     assert.match(f, /<select name="visibility" aria-label="公開範囲" data-vis><option value="public" selected>公開<\/option><option value="private">限定公開<\/option><\/select>/);
-    assert.match(f, /Spolynks のイベント一覧に載ります/);
+    assert.match(f, /Spolynk Spot のイベント一覧に載ります/);
   }
 
   // 主催者画面で限定公開を作る

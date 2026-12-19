@@ -98,7 +98,7 @@ const isHostMail = (kind) => kind === 'event_created' || kind === 'approval_requ
 
 export function buildMail(kind, event, reg, link, base = '') {
   const head = headText(kind, event, reg);
-  const subject = `【Spolynks】${head}：${event.title}`;
+  const subject = `【Spolynk Spot】${head}：${event.title}`;
   const place = `${event.venue_name}${event.venue_address ? `（${event.venue_address}）` : ''}`;
   const showLink = !['cancelled', 'event_cancelled', 'expired', 'declined'].includes(kind) && !!link;
   const lead = leadText(kind, event, reg);
@@ -130,12 +130,12 @@ export function buildMail(kind, event, reg, link, base = '') {
     ...(showLink && isHost ? ['イベントの管理はこちら：', link, ''] : []),
     ...(showLink && !isHost ? [payButton ? `${payLabel.replace(/へ進む$/, '')}はこちら：` : '申込み内容の確認はこちら：', link, '', 'キャンセルはこちら：', `${link}/cancel`, ''] : []),
     'このメールは送信専用です。',
-    'Spolynks',
+    'Spolynk Spot',
   ].join('\n');
 
   const logo = base
-    ? `<img src="${esc(base)}/logo-on-navy.png" width="104" height="26" alt="Spolynks" style="display:block;border:0;height:26px;width:104px;color:#ffffff;font-weight:700;font-size:18px">`
-    : `<span style="color:#ffffff;font-weight:700;font-size:18px">Spolynks</span>`;
+    ? `<img src="${esc(base)}/logo-on-navy.png" width="104" height="26" alt="Spolynk Spot" style="display:block;border:0;height:26px;width:104px;color:#ffffff;font-weight:700;font-size:18px">`
+    : `<span style="color:#ffffff;font-weight:700;font-size:18px">Spolynk Spot</span>`;
   const rowHtml = rows
     .map(
       ([k, val, note], i) => `<tr>
