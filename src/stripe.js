@@ -51,6 +51,8 @@ export function createCheckout(env, base, e, reg, expiresAt) {
     customer_email: reg.email,
     client_reference_id: reg.id,
     allow_promotion_codes: 'true',
+    // カードだけ（Apple Pay・Google Pay を含む）。コンビニ払いなどは支払いまで日数がかかり、席を取っておく時間を過ぎてしまうため
+    payment_method_types: { 0: 'card' },
     expires_at: expiresAt,
     line_items: { 0: { quantity: 1, price_data: { currency: 'jpy', unit_amount: reg.amount_yen, product_data: { name: `${e.title}（${fmtDateTime(e.starts_at)}）` } } } },
     metadata: { registration_id: reg.id, event_id: e.id },
