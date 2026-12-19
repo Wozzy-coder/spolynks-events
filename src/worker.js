@@ -163,10 +163,11 @@ async function saveEventForm(env, ctx, base, e, f, { forceFree = false } = {}) {
   notifyPromoted(env, ctx, base, fresh, promoted);
   if (e.status !== 'cancelled' && data.status === 'cancelled') {
     // 中止：支払い済みの人には全額を返す（主催者の都合なので）
-    for (const r of await db.listRegistrations(env.DB, e.id))
+    for (let r of await db.listRegistrations(env.DB, e.id))
       if (r.status !== 'cancelled')
         ctx.waitUntil(
           (async () => {
+            if (await closeCheckout(env, ctx, base, r)) r = await db.getRegistration(env.DB, r.id);
             const after = await refundAll(env, r, 'event_cancelled');
             await sendMail(env, r.email, 'event_cancelled', fresh, after, '');
           })(),
@@ -195,13 +196,14 @@ async function registrationsCsv(env, e) {
 /** 主催者（またはイベントを作った人）による申込みの取り消し。支払い済みなら全額を返す。返金に失敗したら取り消さない */
 async function cancelByOrganizer(env, ctx, base, reg) {
   const e = await db.getEvent(env.DB, reg.event_id);
+  // 支払い画面が開いていたら閉じる（その間に払われていたら、払ったことにしてから全額返す）
+  if (await closeCheckout(env, ctx, base, reg)) reg = await db.getRegistration(env.DB, reg.id);
   let after = reg;
   try {
     after = await refundAll(env, reg, 'organizer');
   } catch {
     return { error: '返金の手続きに失敗したため、取り消していません。時間をおいてもう一度お試しください。' };
   }
-  if (reg.pay_state === 'unpaid' && reg.stripe_session_id) await pay.expireSession(env, reg.stripe_session_id);
   const { changed, promoted } = await db.cancelRegistration(env.DB, reg, 'organizer');
   if (changed) {
     ctx.waitUntil(sendMail(env, reg.email, 'cancelled', e, after, ''));
@@ -271,6 +273,15 @@ async function finishPaid(env, ctx, base, session) {
   }
 }
 
+/** 開いている支払い画面を閉じる。その間に払われていたら記録して true を返す */
+async function closeCheckout(env, ctx, base, reg) {
+  if (reg.pay_state !== 'unpaid' || !reg.stripe_session_id) return false;
+  const old = await pay.expireSession(env, reg.stripe_session_id);
+  if (!['paid', 'no_payment_required'].includes(old?.payment_status)) return false;
+  await finishPaid(env, ctx, base, old);
+  return true;
+}
+
 /** 支払い期限を過ぎた申込みを取り消して、次の人に回す */
 async function sweepHolds(env, ctx, base, eventId = null) {
   if (!pay.stripeOn(env)) return;
@@ -278,6 +289,7 @@ async function sweepHolds(env, ctx, base, eventId = null) {
     const { changed, promoted } = await db.cancelRegistration(env.DB, reg, 'system');
     if (!changed) continue;
     const e = await db.getEvent(env.DB, reg.event_id);
+    if (e.status === 'cancelled') continue; // 中止のお知らせは送ってある
     ctx.waitUntil(sendMail(env, reg.email, 'expired', e, reg, ''));
     notifyPromoted(env, ctx, base, e, promoted);
   }
@@ -504,7 +516,8 @@ async function route(request, env, ctx) {
       await db.markRefunded(env.DB, reg.id, refundYen);
       after = { ...reg, pay_state: 'refunded', refund_yen: refundYen };
     }
-    if (reg.pay_state === 'unpaid' && reg.stripe_session_id) await pay.expireSession(env, reg.stripe_session_id);
+    // 支払い画面が開いていたら閉じる。その間に払われていたら、返金額を見せ直す
+    if (await closeCheckout(env, ctx, base, reg)) return redirect(`/r/${reg.manage_token}/cancel`);
     const { changed, promoted } = await db.cancelRegistration(env.DB, reg, 'participant');
     if (changed) {
       ctx.waitUntil(sendMail(env, reg.email, 'cancelled', e, after, ''));

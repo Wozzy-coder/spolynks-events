@@ -277,3 +277,18 @@ test('支払い前のキャンセルは料金なし。無料イベントは支�
   const r7 = await regByEmail('pay7@example.com');
   assert.deepEqual([r7.status, r7.pay_state], ['confirmed', null]);
 });
+
+test('支払い画面で払った直後に取り消したら、払ったことにしてから返金額を見せ直す', async () => {
+  const ev = await createEvent({ title: '同時テスト', capacity: '5' });
+  await apply(ev, '同時 八郎', 'pay8@example.com');
+  const r8 = await regByEmail('pay8@example.com');
+  payOnStripe(r8.stripe_session_id); // Webhook はまだ届いていない
+  const c = await post(`/r/${r8.manage_token}/cancel`, {});
+  assert.equal(c.headers.get('Location'), `/r/${r8.manage_token}/cancel`);
+  const now = await regByEmail('pay8@example.com');
+  assert.deepEqual([now.status, now.pay_state], ['confirmed', 'paid']);
+  assert.match(await (await req(`/r/${r8.manage_token}/cancel`)).text(), /3,000円<\/b>（全額）/);
+  await post(`/r/${r8.manage_token}/cancel`, {});
+  const done = await regByEmail('pay8@example.com');
+  assert.deepEqual([done.status, done.pay_state, done.refund_yen], ['cancelled', 'refunded', 3000]);
+});
