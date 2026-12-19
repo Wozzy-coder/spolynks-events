@@ -128,11 +128,14 @@ test('別サイトからの送信は受けない', async () => {
   assert.equal(r.status, 403);
 });
 
-test('参加者は自分で取り消せない（取り消しボタンも出さない）', async () => {
+test('申込み後のページには取り消しボタンを出さず、メールのリンクから開く確認ページで取り消す', async () => {
   const page = await (await req(`/r/${t1}`)).text();
   assert.doesNotMatch(page, /\/cancel/);
-  assert.match(page, /主催者にご連絡ください/);
-  assert.equal((await post(`/r/${t1}/cancel`, {})).status, 404);
+  assert.match(page, /確認メールの「キャンセルする」から/);
+  // リンクを開いただけでは取り消さない（メールソフトの先読み対策）
+  const confirmPage = await req(`/r/${t1}/cancel`);
+  assert.equal(confirmPage.status, 200);
+  assert.match(await confirmPage.text(), new RegExp(`申込みを取り消しますか？[\\s\\S]*action="/r/${t1}/cancel"`));
   assert.match(await (await req(`/r/${t1}`)).text(), /参加確定/);
 });
 
@@ -247,6 +250,7 @@ test('非公開中（SITE_HIDDEN）は主催者だけが参加者向けのペー
     const mine = await get(rpath);
     assert.equal(mine.status, 200);
     assert.match(await mine.text(), /申込み内容/);
+    assert.equal((await get(`${rpath}/cancel`)).status, 200, 'メールの「キャンセルする」も開ける');
     assert.equal((await get(`/e/${eid}`)).status, 503, 'イベントのページは非公開のまま');
   } finally {
     await m.dispose();
@@ -422,10 +426,55 @@ test('確認メール：帯つきの見た目、値はエスケープ、取り�
   assert.doesNotMatch(m.html, /<b>テスト/);
   assert.match(m.html, /山田 &quot;太郎&quot; 様/);
   assert.match(m.text, /申込み内容の確認はこちら：\nhttps:\/\/events\.spolynks\.com\/r\/abc/);
+  assert.match(m.html, /href="https:\/\/events\.spolynks\.com\/r\/abc\/cancel"[^>]*>キャンセルする</);
+  assert.match(m.text, /キャンセルはこちら：\nhttps:\/\/events\.spolynks\.com\/r\/abc\/cancel/);
   for (const kind of ['cancelled', 'event_cancelled']) {
     const c = buildMail(kind, ev, reg, 'https://events.spolynks.com/r/abc', 'https://events.spolynks.com');
     assert.doesNotMatch(c.html, /\/r\/abc/);
     assert.doesNotMatch(c.text, /\/r\/abc/);
   }
   assert.equal((await req('/logo-on-navy.png')).headers.get('Content-Type'), 'image/png');
+});
+
+test('メールの「キャンセルする」から取り消すと、キャンセル待ちが繰り上がる', async () => {
+  const c = await adminPost('/admin/events', { ...EVENT, title: '本人取り消し', capacity: '1' });
+  const id = c.headers.get('Location').match(/\/admin\/events\/([a-z0-9]+)/)[1];
+  const ap = (name, email) => post(`/e/${id}/apply`, { name, email, phone: '090-1234-5678', level: '初級', note: '', website: '' });
+  const a = tokenOf(await ap('一番', 'first@example.com'));
+  const b = tokenOf(await ap('二番', 'second@example.com'));
+  assert.match(await (await req(`/r/${b}`)).text(), /キャンセル待ち/);
+  const r = await post(`/r/${a}/cancel`, {});
+  assert.equal(r.status, 303);
+  assert.equal(r.headers.get('Location'), `/r/${a}?done=cancel`);
+  const after = await (await req(`/r/${a}?done=cancel`)).text();
+  assert.match(after, /申込みを取り消しました/);
+  assert.match(after, /取り消し済み/);
+  assert.match(await (await req(`/r/${b}`)).text(), /参加確定/);
+  // 2回目は取り消し済みと出す
+  assert.equal((await post(`/r/${a}/cancel`, {})).status, 409);
+  assert.match(await (await req(`/r/${a}/cancel`)).text(), /取り消し済み/);
+  // 別サイトからの送信は受けない
+  assert.equal((await post(`/r/${b}/cancel`, {}, { Origin: 'https://evil.example' })).status, 403);
+  assert.match(await (await req(`/r/${b}`)).text(), /参加確定/);
+});
+
+test('開始時刻を過ぎたらメールからは取り消せない', async () => {
+  const c = await adminPost('/admin/events', { ...EVENT, title: '開始後' });
+  const id = c.headers.get('Location').match(/\/admin\/events\/([a-z0-9]+)/)[1];
+  const t = tokenOf(await post(`/e/${id}/apply`, { name: 'x', email: 'started@example.com', phone: '090-1234-5678', level: '初級', note: '', website: '' }));
+  await DB.prepare(`UPDATE events SET starts_at = '2020-01-01T10:00', ends_at = NULL WHERE id = ?`).bind(id).run();
+  assert.match(await (await req(`/r/${t}/cancel`)).text(), /開始時刻を過ぎたため/);
+  assert.equal((await post(`/r/${t}/cancel`, {})).status, 409);
+  assert.match(await (await req(`/r/${t}`)).text(), /参加確定/);
+});
+
+test('申込み・キャンセルのページは、同じサイトへの送信で送信元（Origin）が null にならないリファラー設定にする', async () => {
+  const c = await adminPost('/admin/events', { ...EVENT, title: 'リファラー' });
+  const id = c.headers.get('Location').match(/\/admin\/events\/([a-z0-9]+)/)[1];
+  const t = tokenOf(await post(`/e/${id}/apply`, { name: 'x', email: 'ref@example.com', phone: '090-1234-5678', level: '初級', note: '', website: '' }));
+  for (const path of [`/r/${t}`, `/r/${t}/cancel`]) {
+    const page = await (await req(path)).text();
+    assert.doesNotMatch(page, /content="no-referrer"/, path);
+    assert.match(page, /<meta name="referrer" content="same-origin">/, path);
+  }
 });

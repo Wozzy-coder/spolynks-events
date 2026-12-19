@@ -30,7 +30,7 @@ const LEAD_TEXT = {
   confirmed: '当日お会いできるのを楽しみにしています。',
   waitlisted: '空きが出たら申込み順に繰り上がります。参加が確定したら、メールでお知らせします。',
   promoted: 'キャンセルが出たため、キャンセル待ちから参加が確定しました。当日お会いできるのを楽しみにしています。',
-  cancelled: '主催者により、このイベントへの申込みを取り消しました。',
+  cancelled: 'このイベントへの申込みを取り消しました。',
   event_cancelled: '誠に申し訳ありませんが、このイベントは中止になりました。',
 };
 
@@ -62,7 +62,7 @@ export function buildMail(kind, event, reg, link, base = '') {
     '',
     ...rows.map(([k, val, note]) => `${k}：${val}${note ? `（${note}）` : ''}`),
     '',
-    ...(showLink ? ['申込み内容の確認はこちら：', link, ''] : []),
+    ...(showLink ? ['申込み内容の確認はこちら：', link, '', 'キャンセルはこちら：', `${link}/cancel`, ''] : []),
     'このメールは送信専用です。',
     'Spolynks',
   ].join('\n');
@@ -78,9 +78,14 @@ export function buildMail(kind, event, reg, link, base = '') {
 </tr>`,
     )
     .join('');
+  // 「申込み内容を見る」と「キャンセルする」を横に並べる。キャンセルは確認ページを開くだけで、そこで押したときに取り消す
   const button = showLink
-    ? `<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:24px 0 8px"><tr><td style="background:${C.navy};border-radius:999px">
-<a href="${esc(link)}" style="display:inline-block;padding:12px 24px;color:#ffffff;font-size:14px;font-weight:700;text-decoration:none;border-radius:999px">申込み内容を見る</a>
+    ? `<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:24px 0 8px"><tr>
+<td style="background:${C.navy};border:1px solid ${C.navy};border-radius:999px">
+<a href="${esc(link)}" style="display:inline-block;padding:11px 22px;color:#ffffff;font-size:14px;font-weight:700;text-decoration:none;border-radius:999px">申込み内容を見る</a>
+</td><td style="width:10px"></td>
+<td style="background:#ffffff;border:1px solid ${C.line};border-radius:999px">
+<a href="${esc(link)}/cancel" style="display:inline-block;padding:11px 22px;color:${C.navy};font-size:14px;font-weight:700;text-decoration:none;border-radius:999px">キャンセルする</a>
 </td></tr></table>`
     : '';
 

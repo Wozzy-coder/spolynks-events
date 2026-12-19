@@ -251,14 +251,17 @@ const REG_STATUS = {
   cancelled: ['ng', '取り消し済み'],
 };
 
-export function registrationPage(reg, e, { justApplied = false, position = 0, mailState = '' }) {
+export function registrationPage(reg, e, { justApplied = false, justCancelled = false, position = 0, mailState = '' }) {
   const [cls, label] = REG_STATUS[reg.status];
   let lead = '';
   if (justApplied && reg.status === 'confirmed') lead = '<div class="notice ok">お申込みありがとうございます。参加が確定しました。</div>';
   if (justApplied && reg.status === 'waitlisted') lead = `<div class="notice">キャンセル待ち（${position}番目）で受け付けました。繰り上がったら参加確定になります。</div>`;
-  // 参加者自身での取り消しはしない（取り消しは主催者が行う）
+  if (justCancelled) lead = '<div class="notice">申込みを取り消しました。</div>';
+  // このページには取り消しボタンを出さない（取り消しは確認メールの「キャンセルする」から）
   const cancelNote =
-    reg.status !== 'cancelled' && e.status !== 'cancelled' ? '<p class="muted">キャンセルをご希望の場合は、主催者にご連絡ください。</p>' : '';
+    reg.status !== 'cancelled' && e.status !== 'cancelled'
+      ? '<p class="muted">キャンセルは、確認メールの「キャンセルする」からできます。</p>'
+      : '';
   const body = `${lead}<h1>申込み内容</h1>
 <p><span class="badge ${cls}">${label}</span>${reg.status === 'waitlisted' && position ? `<span class="muted">${position}番目</span>` : ''}</p>
 <dl class="info">
@@ -268,7 +271,23 @@ export function registrationPage(reg, e, { justApplied = false, position = 0, ma
 <dt>参加費</dt><dd>${esc(yen(e.fee_yen))}<br><span class="muted">${PAY_NOTE}</span></dd>
 <dt>お名前</dt><dd>${esc(reg.name)}</dd>
 </dl>${cancelNote}`;
-  return layout('申込み内容', body, { extraHead: '<meta name="referrer" content="no-referrer">' }).replace('index,follow', 'noindex,nofollow');
+  return layout('申込み内容', body, { extraHead: '<meta name="referrer" content="same-origin">' }).replace('index,follow', 'noindex,nofollow');
+}
+
+/** 確認メールの「キャンセルする」から開く確認ページ。ここで「取り消す」を押したときだけ取り消す */
+export function cancelConfirmPage(reg, e, { error = '' } = {}) {
+  const back = `<p><a class="back" href="/r/${esc(reg.manage_token)}">← 申込み内容にもどる</a></p>`;
+  const info = `<dl class="info">
+<dt>イベント</dt><dd>${esc(e.title)}</dd>
+<dt>日時</dt><dd>${esc(fmtRange(e.starts_at, e.ends_at))}</dd>
+<dt>お名前</dt><dd>${esc(reg.name)}</dd>
+</dl>`;
+  const body = error
+    ? `${back}<h1>キャンセル</h1><div class="notice">${esc(error)}</div>${info}`
+    : `${back}<h1>申込みを取り消しますか？</h1>${info}
+<p class="muted">${reg.status === 'waitlisted' ? 'キャンセル待ちから外れます。' : '取り消すと、席はキャンセル待ちの方に回ります。'}取り消したあとは元に戻せません。</p>
+<form method="post" action="/r/${esc(reg.manage_token)}/cancel"><button class="danger" type="submit">取り消す</button></form>`;
+  return layout('キャンセル', body, { extraHead: '<meta name="referrer" content="same-origin">' }).replace('index,follow', 'noindex,nofollow');
 }
 
 export function messagePage(title, text, status = 200) {

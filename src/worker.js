@@ -170,8 +170,10 @@ async function route(request, env, ctx) {
   }
 
   /* 非公開中（変数 SITE_HIDDEN が "true"）：参加者向けのページは、ログインした主催者にだけ見せる。
-     ただし申込み後のページ（/r/<token>）は、メールのリンクから本人が開くので見せる（URL を知る本人だけが開け、検索にも載らない） */
-  const ownRegistrationPage = method === 'GET' && /^\/r\/[a-z0-9]{20,40}$/.test(path);
+     ただし申込み後のページ（/r/<token>）とキャンセル（/r/<token>/cancel）は、メールのリンクから本人が開くので見せる
+     （URL を知る本人だけが開け、検索にも載らない） */
+  const ownRegistrationPage =
+    (method === 'GET' && /^\/r\/[a-z0-9]{20,40}$/.test(path)) || ((method === 'GET' || method === 'POST') && /^\/r\/[a-z0-9]{20,40}\/cancel$/.test(path));
   if (env.SITE_HIDDEN === 'true' && path !== '/admin' && !path.startsWith('/admin/') && !ownRegistrationPage) {
     if (path === '/robots.txt') {
       return new Response('User-agent: *\nDisallow: /\n', { headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
@@ -233,6 +235,27 @@ async function route(request, env, ctx) {
     return redirect(`/r/${reg.manage_token}?done=apply&mail=${mail === 'sent' ? 1 : 0}`);
   }
 
+  /* キャンセル（確認メールの「キャンセルする」から）。GET は確認ページだけ出し、取り消すのは POST のとき。
+     メールソフトがリンクを先読みしても取り消されないようにするため */
+  if ((m = path.match(/^\/r\/([a-z0-9]{20,40})\/cancel$/)) && (method === 'GET' || method === 'POST')) {
+    const reg = await db.getRegistrationByToken(env.DB, m[1]);
+    if (!reg) return notFound();
+    const e = await db.getEvent(env.DB, reg.event_id);
+    const H = { 'X-Robots-Tag': 'noindex' };
+    let why = '';
+    if (reg.status === 'cancelled') why = 'この申込みは取り消し済みです。';
+    else if (e.status === 'cancelled') why = 'このイベントは中止になりました。';
+    else if (e.starts_at <= nowJst()) why = '開始時刻を過ぎたため、ここからは取り消せません。主催者にご連絡ください。';
+    if (why) return html(v.cancelConfirmPage(reg, e, { error: why }), method === 'POST' ? 409 : 200, H);
+    if (method === 'GET') return html(v.cancelConfirmPage(reg, e), 200, H);
+    const { changed, promoted } = await db.cancelRegistration(env.DB, reg, 'participant');
+    if (changed) {
+      ctx.waitUntil(sendMail(env, reg.email, 'cancelled', e, reg, ''));
+      notifyPromoted(env, ctx, base, e, promoted);
+    }
+    return redirect(`/r/${reg.manage_token}?done=cancel`);
+  }
+
   if ((m = path.match(/^\/r\/([a-z0-9]{20,40})$/)) && method === 'GET') {
     const reg = await db.getRegistrationByToken(env.DB, m[1]);
     if (!reg) return notFound();
@@ -241,6 +264,7 @@ async function route(request, env, ctx) {
     return html(
       v.registrationPage(reg, e, {
         justApplied: done === 'apply',
+        justCancelled: done === 'cancel',
         position: await waitlistPosition(env, reg),
         mailState: url.searchParams.get('mail') === '1' ? 'sent' : '',
       }),
