@@ -13,7 +13,7 @@ const SECURITY_HEADERS = {
   'Referrer-Policy': 'strict-origin-when-cross-origin',
   'X-Frame-Options': 'DENY',
   'Content-Security-Policy':
-    "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' https://challenges.cloudflare.com; frame-src https://challenges.cloudflare.com https://www.google.com; img-src 'self' data: blob:; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
+    "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' https://challenges.cloudflare.com https://maps.googleapis.com https://maps.gstatic.com; connect-src 'self' https://*.googleapis.com https://*.gstatic.com; frame-src https://challenges.cloudflare.com https://www.google.com; img-src 'self' data: blob: https://*.googleapis.com https://*.gstatic.com; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
 };
 
 const html = (body, status = 200, headers = {}) =>
@@ -70,7 +70,7 @@ function parseEventForm(f) {
   }
   if (f.has('location')) {
     data.venue_name = s('location', 160);
-    data.venue_address = '';
+    data.venue_address = s('location_address', 200); // Google の候補から選んだときの住所
     data.venue_url = '';
   }
   if (f.has('waitlist_present')) data.waitlist_enabled = f.get('waitlist') === '1' ? 1 : 0;
@@ -275,13 +275,13 @@ async function route(request, env, ctx) {
     const H = { 'X-Robots-Tag': 'noindex' };
 
     if (path === '/admin' && method === 'GET') return html(v.adminListPage(await db.listAllEvents(env.DB)), 200, H);
-    if (path === '/admin/events/new' && method === 'GET') return html(v.adminEventForm(null), 200, H);
+    if (path === '/admin/events/new' && method === 'GET') return html(v.adminEventForm(null, { mapsKey: env.GOOGLE_MAPS_API_KEY || '' }), 200, H);
     if (path === '/admin/events' && method === 'POST') {
       const f = await request.formData();
       const { data, error } = parseEventForm(f);
       const img = await readImage(f);
       const err = error || img.error;
-      if (err) return html(v.adminEventForm(data, { error: err }), 400, H);
+      if (err) return html(v.adminEventForm(data, { error: err, mapsKey: env.GOOGLE_MAPS_API_KEY || '' }), 400, H);
       const id = await db.createEvent(env.DB, data);
       if (img.bytes) await db.saveImage(env.DB, id, img.type, img.bytes);
       return redirect(`/admin/events/${id}?flash=created`);
@@ -298,7 +298,7 @@ async function route(request, env, ctx) {
         const { data, error } = parseEventForm(f);
         const img = await readImage(f);
         const err = error || img.error;
-        if (err) return html(v.adminEventForm({ ...data, id: e.id, image_version: e.image_version }, { error: err }), 400, H);
+        if (err) return html(v.adminEventForm({ ...data, id: e.id, image_version: e.image_version }, { error: err, mapsKey: env.GOOGLE_MAPS_API_KEY || '' }), 400, H);
         const { promoted } = await db.updateEvent(env.DB, e.id, data);
         if (img.bytes) await db.saveImage(env.DB, e.id, img.type, img.bytes);
         else if (f.get('image_remove') === '1') await db.deleteImage(env.DB, e.id);
@@ -313,7 +313,7 @@ async function route(request, env, ctx) {
     }
     if ((m = path.match(/^\/admin\/events\/([a-z0-9]{4,20})\/edit$/)) && method === 'GET') {
       const e = await db.getEvent(env.DB, m[1]);
-      return e ? html(v.adminEventForm(e), 200, H) : notFound();
+      return e ? html(v.adminEventForm(e, { mapsKey: env.GOOGLE_MAPS_API_KEY || '' }), 200, H) : notFound();
     }
     if ((m = path.match(/^\/admin\/events\/([a-z0-9]{4,20})\/registrations\.csv$/)) && method === 'GET') {
       const e = await db.getEvent(env.DB, m[1]);

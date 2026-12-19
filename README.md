@@ -51,6 +51,19 @@ npm test                               # miniflare と D1 でのテスト
 5. 独自ドメイン `events.spolynks.com` と変数 `PUBLIC_ORIGIN` は `wrangler.jsonc`（`routes` と `vars`）に書いてあり、`npm run deploy` で設定される
 6. メールを送るなら、Email Service で送信元ドメインを設定し、`MAIL_ENABLED=true`、`MAIL_FROM="Spolynks <noreply@spolynks.com>"` を設定
 
+## Google の施設候補（任意）
+
+作成画面の「場所を入力」で施設の候補を出すには、Google Maps Platform のキーを使う。
+
+1. Google Cloud でプロジェクトを作り、請求先（クレジットカード）を登録する
+2. 「Maps JavaScript API」と「Places API (New)」を有効にする
+3. 「認証情報」で API キーを作り、制限をかける
+   - アプリケーションの制限：ウェブサイト → `https://events.spolynks.com/*`（手元で試すなら `http://localhost:8787/*` も）
+   - API の制限：Maps JavaScript API と Places API (New) だけ
+4. Cloudflare の Worker（spolynks-events）の変数に `GOOGLE_MAPS_API_KEY` として入れる（またはダッシュボードで設定）
+
+キーがなければ候補は出ず、入力した文字でそのまま地図を出す。
+
 ## 構成
 
 | 場所 | 内容 |

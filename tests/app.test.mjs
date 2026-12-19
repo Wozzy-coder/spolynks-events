@@ -305,3 +305,30 @@ test('下書きのイベントの写真は外から見えない', async () => {
   assert.equal((await req(`/img/${id}`)).status, 404);
   assert.equal((await req(`/img/${id}`, { headers: { Cookie: cookie } })).status, 200);
 });
+
+test('Google の候補で選んだ住所を保存し、地図の検索に使う', async () => {
+  const c = await adminPost('/admin/events', {
+    title: '住所つき', date: '2099-04-01', start_time: '10:00', end_time: '12:00',
+    location: 'pickle9', location_address: '東京都港区南青山1-1-1', capacity: '8', status: 'open', waitlist_present: '1',
+  });
+  const id = c.headers.get('Location').match(/\/admin\/events\/([a-z0-9]+)/)[1];
+  const row = await DB.prepare('SELECT venue_name, venue_address FROM events WHERE id = ?').bind(id).first();
+  assert.deepEqual({ ...row }, { venue_name: 'pickle9', venue_address: '東京都港区南青山1-1-1' });
+  const pub = await (await req(`/e/${id}`)).text();
+  assert.match(pub, /destination=pickle9%20%E6%9D%B1%E4%BA%AC/);
+  // キーがなければ候補の仕組みは出さない
+  assert.doesNotMatch(await (await req('/admin/events/new', { headers: { Cookie: cookie } })).text(), /data-maps-key/);
+});
+
+test('GOOGLE_MAPS_API_KEY があれば作成画面で候補を使う', async () => {
+  const { m } = await start({ GOOGLE_MAPS_API_KEY: 'test-key' });
+  try {
+    const login = await m.dispatchFetch(`${BASE}/admin/login`, { method: 'POST', body: new URLSearchParams({ password: 'secret-pass' }), headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, redirect: 'manual' });
+    const ck = login.headers.get('Set-Cookie').split(';')[0];
+    const r = await m.dispatchFetch(`${BASE}/admin/events/new`, { headers: { Cookie: ck } });
+    assert.match(await r.text(), /data-maps-key="test-key"/);
+    assert.match(r.headers.get('Content-Security-Policy'), /maps\.googleapis\.com/);
+  } finally {
+    await m.dispose();
+  }
+});

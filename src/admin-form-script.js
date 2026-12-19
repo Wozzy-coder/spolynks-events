@@ -5,9 +5,10 @@ export const ADMIN_FORM_JS = `(() => {
   const q = (s) => f.querySelector(s);
   const loc = q('[data-location]'), map = q('[data-map]'), frame = q('[data-map-frame]');
   const g = q('[data-map-google]'), a = q('[data-map-apple]');
+  const addr = q('[data-location-addr]'), addrText = q('[data-location-addr-text]'), list = q('[data-location-list]');
   let t;
   const update = () => {
-    const v = loc.value.trim();
+    const v = [loc.value.trim(), addr.value.trim()].filter(Boolean).join(' ');
     if (!v) { map.classList.remove('on'); return; }
     const e = encodeURIComponent(v);
     frame.src = 'https://www.google.com/maps?q=' + e + '&output=embed';
@@ -15,8 +16,78 @@ export const ADMIN_FORM_JS = `(() => {
     a.href = 'https://maps.apple.com/?q=' + e;
     map.classList.add('on');
   };
-  loc.addEventListener('input', () => { clearTimeout(t); t = setTimeout(update, 700); });
-  loc.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); clearTimeout(t); update(); } });
+  const setAddr = (a) => { addr.value = a; addrText.textContent = a; };
+  loc.addEventListener('input', () => { setAddr(''); clearTimeout(t); t = setTimeout(update, 700); });
+  loc.addEventListener('keydown', (ev) => { if (ev.key === 'Enter' && list.hidden) { ev.preventDefault(); clearTimeout(t); update(); } });
+
+  // Google の施設候補（GOOGLE_MAPS_API_KEY があるときだけ）
+  const key = loc.dataset.mapsKey;
+  if (key) {
+    let lib = null, token = null, seq = 0, items = [], active = -1;
+    const load = () => lib || (lib = new Promise((resolve, reject) => {
+      window.__spolynksMaps = () => google.maps.importLibrary('places').then(resolve, reject);
+      const sc = document.createElement('script');
+      sc.src = 'https://maps.googleapis.com/maps/api/js?key=' + encodeURIComponent(key) + '&loading=async&language=ja&region=JP&callback=__spolynksMaps';
+      sc.async = true; sc.onerror = reject;
+      document.head.appendChild(sc);
+    }));
+    const close = () => { list.hidden = true; list.textContent = ''; items = []; active = -1; loc.setAttribute('aria-expanded', 'false'); };
+    const mark = () => [...list.querySelectorAll('button')].forEach((b, i) => b.setAttribute('aria-selected', String(i === active)));
+    const choose = async (i) => {
+      const p = items[i]; if (!p) return;
+      close();
+      loc.value = p.mainText ? p.mainText.toString() : p.text.toString();
+      setAddr(p.secondaryText ? p.secondaryText.toString() : '');
+      try {
+        const place = p.toPlace();
+        await place.fetchFields({ fields: ['displayName', 'formattedAddress'] });
+        if (place.displayName) loc.value = place.displayName;
+        if (place.formattedAddress) setAddr(place.formattedAddress.replace(/^日本、\\s*/, ''));
+      } catch (e) {}
+      token = null; // 選んだら1回の検索が終わり
+      clearTimeout(t); update();
+    };
+    let st;
+    loc.addEventListener('input', () => {
+      clearTimeout(st);
+      const v = loc.value.trim();
+      if (v.length < 2) { close(); return; }
+      st = setTimeout(async () => {
+        const my = ++seq;
+        try {
+          const { AutocompleteSuggestion, AutocompleteSessionToken } = await load();
+          token = token || new AutocompleteSessionToken();
+          const { suggestions } = await AutocompleteSuggestion.fetchAutocompleteSuggestions({ input: v, sessionToken: token, language: 'ja', region: 'jp', includedRegionCodes: ['jp'] });
+          if (my !== seq) return;
+          items = suggestions.map((x) => x.placePrediction).filter(Boolean).slice(0, 5);
+          list.textContent = '';
+          items.forEach((p, i) => {
+            const b = document.createElement('button');
+            b.type = 'button'; b.setAttribute('role', 'option');
+            const m = document.createElement('b'); m.textContent = (p.mainText || p.text).toString();
+            const sm = document.createElement('small'); sm.textContent = p.secondaryText ? p.secondaryText.toString() : '';
+            b.append(m, sm);
+            b.addEventListener('mousedown', (ev) => ev.preventDefault());
+            b.addEventListener('click', () => choose(i));
+            list.appendChild(b);
+          });
+          if (items.length) {
+            const by = document.createElement('div'); by.className = 'by'; by.textContent = 'Powered by Google';
+            list.appendChild(by);
+            list.hidden = false; loc.setAttribute('aria-expanded', 'true'); active = -1;
+          } else close();
+        } catch (e) { close(); }
+      }, 250);
+    });
+    loc.addEventListener('keydown', (ev) => {
+      if (list.hidden) return;
+      if (ev.key === 'ArrowDown') { ev.preventDefault(); active = Math.min(active + 1, items.length - 1); mark(); }
+      else if (ev.key === 'ArrowUp') { ev.preventDefault(); active = Math.max(active - 1, 0); mark(); }
+      else if (ev.key === 'Enter') { ev.preventDefault(); choose(active < 0 ? 0 : active); }
+      else if (ev.key === 'Escape') close();
+    });
+    loc.addEventListener('blur', () => setTimeout(close, 150));
+  }
   // タイトルを内容に合わせて伸ばす（field-sizing が使えないブラウザ向け）
   const ta = q('[data-autogrow]');
   const grow = () => { ta.style.height = 'auto'; ta.style.height = ta.scrollHeight + 'px'; };

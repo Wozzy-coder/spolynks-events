@@ -286,6 +286,16 @@ const FORM_CSS = `
 .tz{font-size:12px;color:var(--gray);margin-left:auto;padding-right:4px}
 .loc{display:flex;align-items:center;gap:12px;padding:6px 16px}
 .loc input{border:0;padding:10px 0;font-weight:700;background:transparent}
+.loc-in{flex:1;min-width:0}
+.loc-addr{font-size:12px;color:var(--gray);margin:-6px 0 8px}
+.loc-addr:empty{display:none}
+.loc-list{border-top:1px solid var(--line)}
+.loc-list button{display:block;width:100%;text-align:left;background:#fff;color:var(--navy);border:0;border-radius:0;padding:10px 16px 10px 48px;font-size:14px;font-weight:400}
+.loc-list button+button{border-top:1px solid #eef2f6}
+.loc-list button:hover,.loc-list button[aria-selected=true]{background:#f2f5f8}
+.loc-list b{display:block;font-weight:700}
+.loc-list small{color:var(--gray)}
+.loc-list .by{padding:6px 16px;text-align:right;font-size:11px;color:var(--gray)}
 .loc input:focus{outline:none}
 .loc input::placeholder{font-weight:400;color:var(--gray)}
 .map{display:none;border-top:1px solid var(--line)}
@@ -333,7 +343,7 @@ const FORM_CSS = `
 @media (max-width:560px){.ef-head{grid-template-columns:112px 1fr;gap:14px}.cover-empty small{display:none}.ef-title{font-size:22px}.opt input:not([type=checkbox]){width:8.5em;font-size:15px}.tz{display:none}.when .val input{padding:8px 8px;font-size:15px}.opt.wide{flex-wrap:wrap;padding-bottom:10px}.opt.wide input[type=datetime-local]{width:100%;text-align:left;background:#f2f5f8;border-radius:10px;padding:8px 12px;margin-left:32px}}
 `;
 
-export function adminEventForm(e, { error = '' } = {}) {
+export function adminEventForm(e, { error = '', mapsKey = '' } = {}) {
   const isNew = !e?.id;
   const v = (k, d = '') => esc(e?.[k] ?? d);
   const date = (e?.starts_at || '').slice(0, 10);
@@ -374,7 +384,10 @@ export function adminEventForm(e, { error = '' } = {}) {
 </div>
 
 <div class="box">
-<div class="loc">${ICON.pin}<input name="location" required maxlength="160" placeholder="場所を入力（施設名や住所）" aria-label="場所" value="${esc(loc)}" autocomplete="off" data-location></div>
+<div class="loc">${ICON.pin}<div class="loc-in"><input name="location" required maxlength="160" placeholder="場所を入力（施設名や住所）" aria-label="場所" value="${v('venue_name')}" autocomplete="off" data-location${mapsKey ? ` data-maps-key="${esc(mapsKey)}" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="loc-list"` : ''}>
+<div class="loc-addr" data-location-addr-text>${v('venue_address')}</div></div></div>
+<input type="hidden" name="location_address" value="${v('venue_address')}" data-location-addr>
+<div class="loc-list" id="loc-list" role="listbox" hidden data-location-list></div>
 <div class="map${loc ? ' on' : ''}" data-map>
 <iframe title="地図" loading="lazy" referrerpolicy="no-referrer-when-downgrade" ${loc ? `src="${esc(links.embed)}"` : ''} data-map-frame></iframe>
 <div class="links"><a class="chip" target="_blank" rel="noopener" href="${esc(links.google)}" data-map-google>Googleマップで確認</a><a class="chip" target="_blank" rel="noopener" href="${esc(links.apple)}" data-map-apple>Appleマップで確認</a></div>
