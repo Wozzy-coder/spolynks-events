@@ -434,7 +434,8 @@ test('確認メール：帯つきの見た目、値はエスケープ、取り�
   const reg = { name: '山田 "太郎"' };
   const m = buildMail('confirmed', ev, reg, 'https://events.spolynks.com/r/abc', 'https://events.spolynks.com');
   assert.equal(m.subject, '【Spolynk Spot】参加が確定しました：<b>テスト</b>');
-  assert.match(m.html, /<img src="https:\/\/events\.spolynks\.com\/logo-on-navy\.png"/);
+  assert.match(m.html, />Spolynk Spot<\/span>/);
+  assert.doesNotMatch(m.html, /logo-on-navy/);
   assert.match(m.html, /background:#D2FA00[^>]*>参加が確定しました</);
   assert.match(m.html, /href="https:\/\/events\.spolynks\.com\/r\/abc"[^>]*>申込み内容を見る</);
   assert.match(m.html, /&lt;b&gt;テスト&lt;\/b&gt;/);

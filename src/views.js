@@ -45,7 +45,11 @@ body{margin:0;background:var(--white);color:var(--navy);font-family:-apple-syste
 a{color:var(--navy)}
 header.top{background:var(--navy);padding:12px 20px}
 header.top .in{max-width:760px;margin:0 auto;display:flex;align-items:center;justify-content:space-between;gap:12px}
-header.top img{height:30px;display:block}
+header.top .brand{display:flex;align-items:center;gap:9px;color:var(--white);text-decoration:none;font-weight:800;font-size:19px;letter-spacing:-.01em;white-space:nowrap}
+header.top .brand svg{width:30px;height:30px;flex:none;display:block}
+header.top nav{display:flex;white-space:nowrap}
+@media (max-width:480px){header.top{padding:12px 16px}header.top .brand{font-size:17px;gap:7px}header.top .brand svg{width:26px;height:26px}header.top nav a{font-size:13px;margin-left:12px}}
+@media (max-width:400px){header.top nav a:first-child{display:none}}
 header.top nav a{color:var(--white);font-size:14px;text-decoration:none;margin-left:16px}
 main{max-width:760px;margin:0 auto;padding:24px 20px 64px}
 h1{font-size:24px;line-height:1.4;margin:8px 0 16px}
@@ -163,6 +167,10 @@ dl.info.legal dd ul{margin:0 0 6px;padding-left:1.2em}
 @media (max-width:560px){.row{grid-template-columns:1fr}dl.info{grid-template-columns:5em 1fr}}
 `;
 
+/** ヘッダーのマーク（ロゴ画像の左の記号だけ。名前は文字で出す。新しいロゴが届いたら差し替える） */
+const BRAND_MARK =
+  '<svg viewBox="-1 -1 66 66" aria-hidden="true"><defs><mask id="brand-m" maskUnits="userSpaceOnUse" x="-1" y="-1" width="66" height="66"><rect x="-1" y="-1" width="66" height="66" fill="#fff"/><rect x="18" y="30" width="40" height="22" rx="11" fill="none" stroke="#000" stroke-width="10.5" transform="rotate(-20 38 41)"/></mask></defs><g mask="url(#brand-m)"><rect x="6" y="10" width="40" height="22" rx="11" fill="none" stroke="#D2FA00" stroke-width="7" transform="rotate(-20 26 21)"/></g><rect x="18" y="30" width="40" height="22" rx="11" fill="none" stroke="#FEFFFA" stroke-width="7" transform="rotate(-20 38 41)"/></svg>';
+
 export function layout(title, body, { admin = false, extraHead = '' } = {}) {
   return `<!doctype html><html lang="ja"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -171,7 +179,7 @@ export function layout(title, body, { admin = false, extraHead = '' } = {}) {
 <meta name="robots" content="${admin ? 'noindex,nofollow' : 'index,follow'}">
 <link rel="icon" href="/favicon.svg" type="image/svg+xml"><link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <style>${CSS}</style>${extraHead}</head><body>
-<header class="top"><div class="in"><a href="${admin ? '/admin' : '/'}"><img src="/logo-on-navy.svg" alt="${esc(SERVICE_NAME)}"></a>
+<header class="top"><div class="in"><a class="brand" href="${admin ? '/admin' : '/'}">${BRAND_MARK}<span>${esc(SERVICE_NAME)}</span></a>
 <nav>${admin ? '<a href="/">公開ページ</a><a href="/admin/events/new">イベントを作る</a>' : '<a href="/">イベント一覧</a><a href="/new">イベントを作る</a>'}</nav></div></header>
 <main>${body}</main>
 <footer>${esc(SERVICE_NAME)}<a href="/tokushoho">特定商取引法に基づく表記</a></footer></body></html>`;

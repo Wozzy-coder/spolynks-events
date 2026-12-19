@@ -133,9 +133,8 @@ export function buildMail(kind, event, reg, link, base = '') {
     SERVICE_NAME,
   ].join('\n');
 
-  const logo = base
-    ? `<img src="${esc(base)}/logo-on-navy.png" width="104" height="26" alt="${esc(SERVICE_NAME)}" style="display:block;border:0;height:26px;width:104px;color:#ffffff;font-weight:700;font-size:18px">`
-    : `<span style="color:#ffffff;font-weight:700;font-size:18px">${esc(SERVICE_NAME)}</span>`;
+  // ロゴ画像には旧名が入っているので、新しいロゴが届くまでは名前を文字で出す
+  const logo = `<span style="color:#ffffff;font-weight:800;font-size:19px;letter-spacing:-0.01em">${esc(SERVICE_NAME)}</span>`;
   const rowHtml = rows
     .map(
       ([k, val, note], i) => `<tr>
