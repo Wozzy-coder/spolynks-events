@@ -73,27 +73,32 @@ export async function updateEvent(db, id, data) {
 /**
  * 申込み。定員内なら confirmed、超えたら waitlisted（キャンセル待ちが無効なら入れない）。
  * 1つの INSERT で数えて決めるので、同時に申し込まれても定員を超えない。
+ * pay（カード払いが要るとき）: { amount, holdUntil }。定員内なら支払い待ちで席を hold_until まで取っておく。
  * 返り値: { ok:true, registration } / { ok:false, reason:'duplicate'|'full'|'gone' }
  */
-export async function register(db, event, p) {
+export async function register(db, event, p, pay = null) {
   const id = randomId(12);
   const token = randomId(24);
   let res;
   try {
     res = await db
       .prepare(
-        `INSERT INTO registrations (id, event_id, seq, name, email, phone, level, note, status, manage_token)
+        `INSERT INTO registrations (id, event_id, seq, name, email, phone, level, note, status, manage_token, pay_state, amount_yen, hold_until)
          SELECT ?1, e.id,
            (SELECT COALESCE(MAX(seq), 0) + 1 FROM registrations WHERE event_id = e.id),
            ?2, ?3, ?4, ?5, ?6,
            CASE WHEN (SELECT COUNT(*) FROM registrations WHERE event_id = e.id AND status = 'confirmed') < e.capacity
                 THEN 'confirmed' ELSE 'waitlisted' END,
-           ?7
+           ?7,
+           CASE WHEN ?9 IS NULL THEN NULL ELSE 'unpaid' END,
+           COALESCE(?9, 0),
+           CASE WHEN ?9 IS NOT NULL AND (SELECT COUNT(*) FROM registrations WHERE event_id = e.id AND status = 'confirmed') < e.capacity
+                THEN ?10 ELSE NULL END
          FROM events e
          WHERE e.id = ?8 AND e.status = 'open'
            AND (e.waitlist_enabled = 1 OR (SELECT COUNT(*) FROM registrations WHERE event_id = e.id AND status = 'confirmed') < e.capacity)`,
       )
-      .bind(id, p.name, p.email, p.phone, p.level, p.note, token, event.id)
+      .bind(id, p.name, p.email, p.phone, p.level, p.note, token, event.id, pay ? pay.amount : null, pay ? pay.holdUntil : null)
       .run();
   } catch (e) {
     if (/UNIQUE/i.test(String(e?.message || e))) return { ok: false, reason: 'duplicate' };
@@ -122,17 +127,20 @@ export async function listRegistrations(db, eventId) {
   return results;
 }
 
-/** 空きがあれば、キャンセル待ちを申込み順に繰り上げる文 */
+const PROMOTED_HOLD_MS = 12 * 3600 * 1000; // 有料イベントで繰り上がった人の支払い期限（stripe.js の HOLD_PROMOTED_HOURS）
+
+/** 空きがあれば、キャンセル待ちを申込み順に繰り上げる文。支払いが要る人は支払い待ちにして期限をつける */
 function promoteStatements(db, eventId, capacity) {
   // 繰り上げは最大で定員ぶん。1文ずつ「空きがあれば先頭を1人」繰り上げる。
+  const hold = new Date(Date.now() + PROMOTED_HOLD_MS).toISOString();
   const stmt = db.prepare(
-    `UPDATE registrations SET status = 'confirmed'
+    `UPDATE registrations SET status = 'confirmed', hold_until = CASE WHEN pay_state = 'unpaid' THEN ?2 ELSE hold_until END
      WHERE id = (SELECT id FROM registrations WHERE event_id = ?1 AND status = 'waitlisted' ORDER BY seq LIMIT 1)
        AND (SELECT COUNT(*) FROM registrations WHERE event_id = ?1 AND status = 'confirmed')
            < (SELECT capacity FROM events WHERE id = ?1)`,
   );
   const n = Math.max(1, Math.min(Number(capacity) || 1, 100));
-  return Array.from({ length: n }, () => stmt.bind(eventId));
+  return Array.from({ length: n }, () => stmt.bind(eventId, hold));
 }
 
 /**
@@ -142,9 +150,11 @@ function promoteStatements(db, eventId, capacity) {
 export async function cancelRegistration(db, reg, by) {
   const before = await db.prepare(`SELECT id FROM registrations WHERE event_id = ? AND status = 'waitlisted'`).bind(reg.event_id).all();
   const ev = await db.prepare('SELECT capacity FROM events WHERE id = ?').bind(reg.event_id).first();
+  // 期限切れ（by = 'system'）は、その間に支払いが済んでいたら取り消さない
+  const guard = by === 'system' ? ` AND pay_state = 'unpaid' AND hold_until < strftime('%Y-%m-%dT%H:%M:%fZ','now')` : '';
   const results = await db.batch([
     db
-      .prepare(`UPDATE registrations SET status = 'cancelled', cancelled_by = ?, cancelled_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ? AND status <> 'cancelled'`)
+      .prepare(`UPDATE registrations SET status = 'cancelled', cancelled_by = ?, cancelled_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'), hold_until = NULL WHERE id = ? AND status <> 'cancelled'${guard}`)
       .bind(by, reg.id),
     ...promoteStatements(db, reg.event_id, ev?.capacity),
   ]);
@@ -155,6 +165,53 @@ export async function cancelRegistration(db, reg, by) {
     .bind(reg.event_id)
     .all();
   return { changed: true, promoted: now.filter((r) => waitIds.has(r.id)) };
+}
+
+/* ---------- 支払い ---------- */
+
+export const getRegistration = (db, id) => db.prepare('SELECT * FROM registrations WHERE id = ?').bind(id).first();
+
+/** 支払い画面を作ったら覚えておく。席は支払い画面が閉じるまで取っておく */
+export async function setCheckoutSession(db, regId, sessionId, holdAtLeast) {
+  await db
+    .prepare(
+      `UPDATE registrations SET stripe_session_id = ?2,
+         hold_until = CASE WHEN hold_until IS NULL OR hold_until < ?3 THEN ?3 ELSE hold_until END
+       WHERE id = ?1 AND status = 'confirmed' AND pay_state = 'unpaid'`,
+    )
+    .bind(regId, sessionId, holdAtLeast)
+    .run();
+}
+
+/** 支払い済みにする。支払い待ちの申込みだけが変わる（変わったら true） */
+export async function markPaid(db, regId, { sessionId, paymentIntent, amount }) {
+  const r = await db
+    .prepare(
+      `UPDATE registrations SET pay_state = 'paid', amount_yen = ?4, stripe_session_id = ?2, stripe_payment_intent = ?3,
+         paid_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'), hold_until = NULL
+       WHERE id = ?1 AND status = 'confirmed' AND pay_state = 'unpaid'`,
+    )
+    .bind(regId, sessionId, paymentIntent, amount)
+    .run();
+  return r.meta.changes > 0;
+}
+
+/** 返金を記録する（refund_yen は返した合計） */
+export async function markRefunded(db, regId, total) {
+  await db.prepare(`UPDATE registrations SET pay_state = 'refunded', refund_yen = ?2 WHERE id = ?1`).bind(regId, total).run();
+}
+
+/** 支払い期限を過ぎた申込み（eventId を渡すとそのイベントだけ） */
+export async function listExpiredHolds(db, eventId = null) {
+  const { results } = await db
+    .prepare(
+      `SELECT * FROM registrations WHERE status = 'confirmed' AND pay_state = 'unpaid'
+         AND hold_until < strftime('%Y-%m-%dT%H:%M:%fZ','now') AND (?1 IS NULL OR event_id = ?1)
+       ORDER BY hold_until LIMIT 50`,
+    )
+    .bind(eventId)
+    .all();
+  return results;
 }
 
 /**

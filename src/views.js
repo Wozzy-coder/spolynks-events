@@ -1,10 +1,30 @@
 // 画面（サーバーで HTML を組み立てる。JS なしで動く）
+import { policyLines } from './stripe.js';
 import { esc, fmtRange, fmtDateTime, yen } from './util.js';
 
 /** 決済は準備中（あとで Stripe Connect をつなぐ） */
 export const PAY_NOTE = 'お支払い方法は準備中です。決まりしだいお知らせします。';
+export const PAY_ONLINE_NOTE = 'お申込みのあと、カードでお支払いいただきます。お支払いが済むと参加確定です。';
+
+/** 参加費の下に出す一文。reg を渡すと、その人の支払いの状況 */
+export function payNote(e, reg = null) {
+  if (reg?.pay_state === 'paid') return 'お支払い済み';
+  if (reg?.pay_state === 'refunded') return `お支払い ${yen(reg.amount_yen)}・返金 ${yen(reg.refund_yen)}`;
+  if (reg?.pay_state === 'unpaid') return reg.status === 'waitlisted' ? '繰り上がったら、カードでお支払いいただきます' : 'お支払い待ち';
+  if (reg && !reg.pay_state && e.pay_online) return 'お支払いは不要です。';
+  return e.pay_online ? PAY_ONLINE_NOTE : PAY_NOTE;
+}
+
+/** キャンセル規定（カード払いのイベントだけ） */
+const policyHtml = (e) =>
+  e.pay_online ? `<dt>キャンセル規定</dt><dd><ul class="policy">${policyLines(e).map((l) => `<li>${esc(l)}</li>`).join('')}</ul></dd>` : '';
 
 const CSS = `
+.policy{margin:0;padding-left:1.2em;font-size:14px}
+.policy li{margin:2px 0}
+.pay-box{border:1px solid var(--line);border-radius:12px;padding:16px;margin:16px 0;background:#fff}
+.pay-box p{margin:0 0 12px;font-size:14px}
+.pay-box form{margin:0}
 :root{--navy:#092742;--white:#FEFFFA;--lime:#D2FA00;--gray:#6B7C93;--line:#dde3ea;--red:#b42318}
 *{box-sizing:border-box}
 body{margin:0;background:var(--white);color:var(--navy);font-family:-apple-system,BlinkMacSystemFont,"Hiragino Sans","Noto Sans JP",sans-serif;line-height:1.7;-webkit-text-size-adjust:100%}
@@ -214,8 +234,9 @@ ${cta}`;
   const body = `${owner}${e.image_version ? `<div class="hero"><img class="cover" src="${esc(imageUrl(e))}" alt=""><div>${head}</div></div>` : head}
 <dl class="info">
 <dt>定員</dt><dd>${esc(e.capacity)}名（参加確定 ${esc(e.confirmed_count)}名）</dd>
-<dt>参加費</dt><dd>${esc(yen(e.fee_yen))}<br><span class="muted">${PAY_NOTE}</span></dd>
+<dt>参加費</dt><dd>${esc(yen(e.fee_yen))}<br><span class="muted">${esc(payNote(e))}</span></dd>
 ${e.apply_deadline ? `<dt>締切</dt><dd>${esc(fmtDateTime(e.apply_deadline))}</dd>` : ''}
+${policyHtml(e)}
 </dl>
 <details class="mapbox"><summary aria-label="地図アプリで開く"><iframe title="地図" loading="lazy" tabindex="-1" src="${esc(mapLinks(locationQuery(e)).embed)}"></iframe></summary>
 <div class="place-menu"><a target="_blank" rel="noopener" href="${esc(mapLinks(locationQuery(e)).googleRoute)}">Googleマップ</a><a target="_blank" rel="noopener" href="${esc(mapLinks(locationQuery(e)).appleRoute)}">Appleマップ</a></div></details>
@@ -245,11 +266,22 @@ ${error ? `<div class="notice err">${esc(error)}</div>` : ''}
 <div class="f"><label for="note">主催者への連絡（任意）</label><textarea id="note" name="note" maxlength="500">${v('note')}</textarea></div>
 <div class="hp" aria-hidden="true"><label for="website">website</label><input id="website" name="website" tabindex="-1" autocomplete="off"></div>
 ${turnstileSiteKey ? `<div class="f"><div class="cf-turnstile" data-sitekey="${esc(turnstileSiteKey)}"></div></div>` : ''}
-<button class="primary big" type="submit">${full ? 'キャンセル待ちで申し込む' : 'この内容で申し込む'}</button>
+${
+      e.pay_online
+        ? `<dl class="info">${policyHtml(e)}</dl><p class="muted">${
+            full
+              ? `キャンセル待ちの間はお支払い不要です。繰り上がったら、${HOLD_PROMOTED_TEXT}にカードでお支払いいただきます。`
+              : `次の画面でカード（${esc(yen(e.fee_yen))}）をお支払いください。席は30分お取りします。お支払いが済むと参加確定です。`
+          }</p>`
+        : ''
+    }
+<button class="primary big" type="submit">${full ? 'キャンセル待ちで申し込む' : e.pay_online ? 'お支払いへ進む' : 'この内容で申し込む'}</button>
 </form>`;
   const extraHead = turnstileSiteKey && !blocker ? '<script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>' : '';
   return layout('申込み', `<p><a class="back" href="/e/${esc(e.id)}">← もどる</a></p><h1>${full ? 'キャンセル待ちに申し込む' : '申し込む'}</h1>${summary}${form}`, { extraHead });
 }
+
+const HOLD_PROMOTED_TEXT = '12時間以内';
 
 const REG_STATUS = {
   confirmed: ['ok', '参加確定'],
@@ -257,10 +289,14 @@ const REG_STATUS = {
   cancelled: ['ng', '取り消し済み'],
 };
 
-export function registrationPage(reg, e, { justApplied = false, justCancelled = false, position = 0, mailState = '' }) {
-  const [cls, label] = REG_STATUS[reg.status];
+export function registrationPage(reg, e, { justApplied = false, justPaid = false, payError = false, holdUntil = '', now = '', justCancelled = false, position = 0, mailState = '' }) {
+  const awaiting = reg.status === 'confirmed' && reg.pay_state === 'unpaid';
+  const [cls, label] = awaiting ? ['warn', 'お支払い待ち'] : REG_STATUS[reg.status];
   let lead = '';
-  if (justApplied && reg.status === 'confirmed') lead = '<div class="notice ok">お申込みありがとうございます。参加が確定しました。</div>';
+  if (justPaid) lead = '<div class="notice ok">お支払いが完了しました。参加が確定しました。</div>';
+  else if (awaiting && payError) lead = '<div class="notice err">お支払い画面を開けませんでした。時間をおいて「お支払いへ進む」をもう一度押してください。</div>';
+  else if (justApplied && awaiting) lead = '<div class="notice">お申込みを受け付けました。お支払いが済むと参加確定です。</div>';
+  else if (justApplied && reg.status === 'confirmed') lead = '<div class="notice ok">お申込みありがとうございます。参加が確定しました。</div>';
   if (justApplied && reg.status === 'waitlisted') lead = `<div class="notice">キャンセル待ち（${position}番目）で受け付けました。繰り上がったら参加確定になります。</div>`;
   if (justCancelled) lead = '<div class="notice">申込みを取り消しました。</div>';
   // このページには取り消しボタンを出さない（取り消しは確認メールの「キャンセルする」から）
@@ -268,29 +304,43 @@ export function registrationPage(reg, e, { justApplied = false, justCancelled = 
     reg.status !== 'cancelled' && e.status !== 'cancelled'
       ? '<p class="muted">キャンセルは、確認メールの「キャンセルする」からできます。</p>'
       : '';
+  const payBox =
+    awaiting && e.status !== 'cancelled' && (!now || now < e.starts_at)
+      ? `<div class="pay-box"><p>${holdUntil ? `<b>${esc(fmtDateTime(holdUntil))}</b> までにお支払いください。過ぎると申込みは取り消され、席は次の方に回ります。` : 'お支払いが済むと参加確定です。'}</p>
+<form method="post" action="/r/${esc(reg.manage_token)}/pay"><button class="primary big" type="submit">お支払いへ進む（${esc(yen(reg.amount_yen))}）</button></form></div>`
+      : '';
   const body = `${lead}<h1>申込み内容</h1>
-<p><span class="badge ${cls}">${label}</span>${reg.status === 'waitlisted' && position ? `<span class="muted">${position}番目</span>` : ''}</p>
+<p><span class="badge ${cls}">${label}</span>${reg.status === 'waitlisted' && position ? `<span class="muted">${position}番目</span>` : ''}</p>${payBox}
 <dl class="info">
 <dt>イベント</dt><dd><a href="/e/${esc(e.id)}">${esc(e.title)}</a>${e.status === 'cancelled' ? ' <span class="badge ng">中止</span>' : ''}</dd>
 <dt>日時</dt><dd>${esc(fmtRange(e.starts_at, e.ends_at))}</dd>
 <dt>場所</dt><dd>${esc(e.venue_name)}</dd>
-<dt>参加費</dt><dd>${esc(yen(e.fee_yen))}<br><span class="muted">${PAY_NOTE}</span></dd>
+<dt>参加費</dt><dd>${esc(yen(reg.pay_state ? reg.amount_yen : e.fee_yen))}<br><span class="muted">${esc(payNote(e, reg))}</span></dd>
 <dt>お名前</dt><dd>${esc(reg.name)}</dd>
+${reg.pay_state ? policyHtml({ ...e, pay_online: true }) : ''}
 </dl>${cancelNote}`;
   return layout('申込み内容', body, { extraHead: '<meta name="referrer" content="same-origin">' }).replace('index,follow', 'noindex,nofollow');
 }
 
 /** 確認メールの「キャンセルする」から開く確認ページ。ここで「取り消す」を押したときだけ取り消す */
-export function cancelConfirmPage(reg, e, { error = '' } = {}) {
+export function cancelConfirmPage(reg, e, { error = '', refund = null } = {}) {
   const back = `<p><a class="back" href="/r/${esc(reg.manage_token)}">← 申込み内容にもどる</a></p>`;
   const info = `<dl class="info">
 <dt>イベント</dt><dd>${esc(e.title)}</dd>
 <dt>日時</dt><dd>${esc(fmtRange(e.starts_at, e.ends_at))}</dd>
 <dt>お名前</dt><dd>${esc(reg.name)}</dd>
+${
+  refund
+    ? `<dt>返金</dt><dd><b>${esc(yen(refund.amount))}</b>${refund.rate === 100 ? '（全額）' : `（お支払い ${esc(yen(refund.paid))} の${refund.rate}%）`}<br><span class="muted">カード会社によって、返金が反映されるまで数日かかることがあります</span></dd>`
+    : reg.pay_state === 'unpaid'
+      ? '<dt>料金</dt><dd>お支払い前のため、かかりません</dd>'
+      : ''
+}
+${reg.pay_state ? policyHtml({ ...e, pay_online: true }) : ''}
 </dl>`;
-  const body = error
+  const body = error && !refund
     ? `${back}<h1>キャンセル</h1><div class="notice">${esc(error)}</div>${info}`
-    : `${back}<h1>申込みを取り消しますか？</h1>${info}
+    : `${back}${error ? `<div class="notice err">${esc(error)}</div>` : ''}<h1>申込みを取り消しますか？</h1>${info}
 <p class="muted">${reg.status === 'waitlisted' ? 'キャンセル待ちから外れます。' : '取り消すと、席はキャンセル待ちの方に回ります。'}取り消したあとは元に戻せません。</p>
 <form method="post" action="/r/${esc(reg.manage_token)}/cancel"><button class="danger" type="submit">取り消す</button></form>`;
   return layout('キャンセル', body, { extraHead: '<meta name="referrer" content="same-origin">' }).replace('index,follow', 'noindex,nofollow');
@@ -594,9 +644,16 @@ export function adminEventPage(e, regs, { origin, flash = '', host = null, now =
   const P = host
     ? { edit: `/m/${t}/edit`, csv: `/m/${t}/registrations.csv`, cancel: (id) => `/m/${t}/registrations/${esc(id)}/cancel` }
     : { edit: `/admin/events/${esc(e.id)}/edit`, csv: `/admin/events/${esc(e.id)}/registrations.csv`, cancel: (id) => `/admin/registrations/${esc(id)}/cancel` };
-  const row = (r, i) => `<tr><td class="c-no">${i + 1}</td><td><span class="badge ${REG_STATUS[r.status][0]}">${REG_STATUS[r.status][1]}</span></td>
+  const payCell = (r) =>
+    r.pay_state === 'paid'
+      ? `<br><span class="muted">支払い済 ${esc(yen(r.amount_yen))}</span>`
+      : r.pay_state === 'refunded'
+        ? `<br><span class="muted">返金 ${esc(yen(r.refund_yen))}／${esc(yen(r.amount_yen))}</span>`
+        : '';
+  const badge = (r) => (r.status === 'confirmed' && r.pay_state === 'unpaid' ? ['warn', '支払い待ち'] : REG_STATUS[r.status]);
+  const row = (r, i) => `<tr><td class="c-no">${i + 1}</td><td><span class="badge ${badge(r)[0]}">${badge(r)[1]}</span>${payCell(r)}</td>
 <td class="c-name">${esc(r.name)}</td><td class="c-contact">${esc(r.email)}${r.phone ? `<br>${esc(r.phone)}` : ''}</td><td class="c-level">${esc(r.level)}</td><td class="desc c-note">${esc(r.note)}</td>
-<td class="c-act">${r.status !== 'cancelled' ? `<form class="inline" method="post" action="${P.cancel(r.id)}"><button class="small danger" type="submit">取消</button></form>` : esc(r.cancelled_by === 'organizer' ? '主催者' : '本人')}</td></tr>`;
+<td class="c-act">${r.status !== 'cancelled' ? `<form class="inline" method="post" action="${P.cancel(r.id)}"><button class="small danger" type="submit">取消</button></form>` : esc({ organizer: '主催者', system: '期限切れ' }[r.cancelled_by] || '本人')}</td></tr>`;
   const publicUrl = `${origin}/e/${e.id}`;
   return layout(
     e.title,

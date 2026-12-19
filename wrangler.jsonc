@@ -30,9 +30,13 @@
     "MAIL_FROM": "Spolynks <noreply@spolynks.com>"
   },
   "keep_vars": true,
+  // 5分ごと：カード払いの支払い期限を過ぎた席を空けて、キャンセル待ちに回す
+  "triggers": { "crons": ["*/5 * * * *"] },
   "observability": { "enabled": true }
   // 秘密（ダッシュボードか `wrangler secret put` で設定）:
   //   ADMIN_PASSWORD            主催者画面のパスワード（必須）
   //   TURNSTILE_SECRET_KEY      任意。設定すると申込みフォームでボット確認をする（TURNSTILE_SITE_KEY も設定）
+  //   STRIPE_SECRET_KEY         任意。設定すると Spolynks 主催の有料イベントでカード払い（Stripe Checkout）を受ける
+  //   STRIPE_WEBHOOK_SECRET     STRIPE_SECRET_KEY を使うときは必須。Stripe の Webhook（/stripe/webhook）の署名シークレット
   // 変数: PUBLIC_ORIGIN、SITE_HIDDEN、MAIL_ENABLED、MAIL_FROM（上の vars で設定）、GOOGLE_MAPS_API_KEY（作成画面の施設候補。リファラー制限つきのブラウザ用キー）、MAIL_REPLY_TO（ダッシュボードで設定）、TURNSTILE_SITE_KEY
 }

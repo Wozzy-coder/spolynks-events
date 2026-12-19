@@ -1,6 +1,6 @@
 # Spolynks イベント予約
 
-ピックルボールのイベントの**申込み受付**サービスです。主催者がイベントを作り、参加者がスマホから申し込みます。決済はまだ入れていません（画面には「お支払い方法は準備中」と表示）。あとで Stripe Connect をつなぐ予定です。コートの予約は施設側に任せます。
+ピックルボールのイベントの**申込み受付**サービスです。主催者がイベントを作り、参加者がスマホから申し込みます。Spolynks 主催の有料イベントは Stripe Checkout でカード払い（下の「カード払い」）。参加者が作るイベントの決済は、あとで Stripe Connect をつなぐ予定です。コートの予約は施設側に任せます。
 
 Cloudflare Workers と D1 だけで動きます（画面はサーバーで組み立てる HTML。ビルド不要）。
 
@@ -56,6 +56,21 @@ npm test                               # miniflare と D1 でのテスト
 5. 独自ドメイン `events.spolynks.com` と変数 `PUBLIC_ORIGIN` は `wrangler.jsonc`（`routes` と `vars`）に書いてあり、`npm run deploy` で設定される
 6. メールを送るなら、Email Service で送信元ドメインを設定し、`MAIL_ENABLED=true`、`MAIL_FROM="Spolynks <noreply@spolynks.com>"` を設定
 
+## カード払い（Stripe）
+
+秘密 `STRIPE_SECRET_KEY` を入れると、**主催者画面で作った有料イベント**の申込みでカード払いを受ける（参加者が作るイベントは無料のまま）。入れていなければ、これまでどおり「お支払い方法は準備中」と出して申込みだけ受ける。
+
+- 申し込むと席を35分取っておき、Stripe の支払い画面（Checkout）へ。払ったら参加確定。払わずに期限を過ぎたら取り消して、キャンセル待ちに回す（5分ごとの Cron と、ページを開いたとき）
+- 支払い画面を閉じても、確認メールや申込み内容のページの「お支払いへ進む」から続けられる。クーポン（Stripe のプロモーションコード）が使える
+- キャンセル待ちは支払いなしで並び、繰り上がったら12時間以内に支払う
+- 支払いの記録は Webhook（`/stripe/webhook`）と、支払い後に戻ってきたページの両方で行う（どちらが先でもよい）
+- キャンセル規定（`src/stripe.js`）：開催日の3日前 23:59 まで全額返金、それ以降は開始まで50%返金、連絡なしの欠席は返金なし、主催者の都合（参加者の取り消し・イベントの中止）は全額返金。返金は Stripe で自動。返金しても Stripe の手数料は戻らない
+
+設定：
+1. Stripe の「シークレットキー」（試すときはテスト用の `sk_test_…`）を、Cloudflare の Worker（spolynks-events）→ 設定 → 変数とシークレットに `STRIPE_SECRET_KEY`（種類：シークレット）として入れる
+2. Stripe の Webhook に `https://events.spolynks.com/stripe/webhook` を足し、イベント `checkout.session.completed` と `checkout.session.async_payment_succeeded` を選ぶ。表示される署名シークレット（`whsec_…`）を `STRIPE_WEBHOOK_SECRET` として入れる
+3. 本番の鍵に切り替えるときは、本番モードで Webhook を作り直し、2つの秘密を本番の値に差し替える
+
 ## Google の施設候補（任意）
 
 作成画面の「場所を入力」で施設の候補を出すには、Google Maps Platform のキーを使う。
@@ -77,6 +92,7 @@ npm test                               # miniflare と D1 でのテスト
 | `src/db.js` | D1 の読み書き（申込み、取り消し、繰り上げ） |
 | `src/views.js` | 画面 |
 | `src/mail.js` | 確認メール |
+| `src/stripe.js` | カード払い（Stripe Checkout）、返金、キャンセル規定 |
 | `migrations/` | D1 の移行ファイル（適用済みのファイルは変えない。続きの番号で足す） |
 | `src/static.js` | ロゴ・アイコンを Worker から配る |
 | `public/` | ロゴ・アイコンの元ファイル（`src/static.js` が読み込む。足すときは `src/static.js` にも書く）。`logo-on-navy.png` はメール用（メールでは SVG が表示されないため） |

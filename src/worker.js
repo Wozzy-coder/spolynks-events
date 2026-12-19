@@ -1,5 +1,7 @@
-// Spolynks イベント予約（主催者と参加者をつなぐ申込み受付）。決済は扱わない。
+// Spolynks イベント予約（主催者と参加者をつなぐ申込み受付）。
+// 参加費は、Spolynks 主催の有料イベントだけ Stripe Checkout でカード払い（stripe.js）。
 import * as db from './db.js';
+import * as pay from './stripe.js';
 import * as v from './views.js';
 import { sendMail } from './mail.js';
 import { serveStatic } from './static.js';
@@ -17,7 +19,7 @@ const SECURITY_HEADERS = {
   'Referrer-Policy': 'strict-origin-when-cross-origin',
   'X-Frame-Options': 'DENY',
   'Content-Security-Policy':
-    "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' https://challenges.cloudflare.com https://maps.googleapis.com https://maps.gstatic.com; connect-src 'self' https://*.googleapis.com https://*.gstatic.com; frame-src https://challenges.cloudflare.com https://www.google.com; img-src 'self' data: blob: https://*.googleapis.com https://*.gstatic.com; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
+    "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' https://challenges.cloudflare.com https://maps.googleapis.com https://maps.gstatic.com; connect-src 'self' https://*.googleapis.com https://*.gstatic.com; frame-src https://challenges.cloudflare.com https://www.google.com; img-src 'self' data: blob: https://*.googleapis.com https://*.gstatic.com; form-action 'self' https://checkout.stripe.com; base-uri 'none'; frame-ancestors 'none'",
 };
 
 const html = (body, status = 200, headers = {}) =>
@@ -160,8 +162,15 @@ async function saveEventForm(env, ctx, base, e, f, { forceFree = false } = {}) {
   const fresh = await db.getEvent(env.DB, e.id);
   notifyPromoted(env, ctx, base, fresh, promoted);
   if (e.status !== 'cancelled' && data.status === 'cancelled') {
+    // 中止：支払い済みの人には全額を返す（主催者の都合なので）
     for (const r of await db.listRegistrations(env.DB, e.id))
-      if (r.status !== 'cancelled') ctx.waitUntil(sendMail(env, r.email, 'event_cancelled', fresh, r, ''));
+      if (r.status !== 'cancelled')
+        ctx.waitUntil(
+          (async () => {
+            const after = await refundAll(env, r, 'event_cancelled');
+            await sendMail(env, r.email, 'event_cancelled', fresh, after, '');
+          })(),
+        );
   }
   return {};
 }
@@ -169,22 +178,113 @@ async function saveEventForm(env, ctx, base, e, f, { forceFree = false } = {}) {
 async function registrationsCsv(env, e) {
   const regs = await db.listRegistrations(env.DB, e.id);
   const label = { confirmed: '参加確定', waitlisted: 'キャンセル待ち', cancelled: '取り消し' };
-  const lines = [['申込み順', '状態', '名前', 'メール', '電話', '経験', '連絡事項', '申込み日時(UTC)'], ...regs.map((r) => [r.seq, label[r.status], r.name, r.email, r.phone, r.level, r.note, r.created_at])];
+  const payLabel = { unpaid: '支払い待ち', paid: '支払い済み', refunded: '返金あり' };
+  const lines = [
+    ['申込み順', '状態', '名前', 'メール', '電話', '経験', '連絡事項', '申込み日時(UTC)', '支払い', '支払額', '返金額'],
+    ...regs.map((r) => [
+      r.seq, label[r.status], r.name, r.email, r.phone, r.level, r.note, r.created_at,
+      r.pay_state ? payLabel[r.pay_state] : '', r.pay_state && r.pay_state !== 'unpaid' ? r.amount_yen : '', r.refund_yen || '',
+    ]),
+  ];
   const csv = '\uFEFF' + lines.map((l) => l.map(csvCell).join(',')).join('\r\n') + '\r\n';
   return new Response(csv, {
     headers: { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': `attachment; filename="registrations-${e.id}.csv"`, 'Cache-Control': 'no-store', ...SECURITY_HEADERS },
   });
 }
 
-/** 主催者（またはイベントを作った人）による申込みの取り消し */
+/** 主催者（またはイベントを作った人）による申込みの取り消し。支払い済みなら全額を返す。返金に失敗したら取り消さない */
 async function cancelByOrganizer(env, ctx, base, reg) {
   const e = await db.getEvent(env.DB, reg.event_id);
+  let after = reg;
+  try {
+    after = await refundAll(env, reg, 'organizer');
+  } catch {
+    return { error: '返金の手続きに失敗したため、取り消していません。時間をおいてもう一度お試しください。' };
+  }
+  if (reg.pay_state === 'unpaid' && reg.stripe_session_id) await pay.expireSession(env, reg.stripe_session_id);
   const { changed, promoted } = await db.cancelRegistration(env.DB, reg, 'organizer');
   if (changed) {
-    ctx.waitUntil(sendMail(env, reg.email, 'cancelled', e, reg, ''));
+    ctx.waitUntil(sendMail(env, reg.email, 'cancelled', e, after, ''));
+    notifyPromoted(env, ctx, base, e, promoted);
+  }
+  return {};
+}
+
+/* ---------- 支払い ---------- */
+
+/** 支払い済みの残りを全額返す（主催者の都合のとき）。返金後の申込みを返す。失敗したら例外 */
+async function refundAll(env, reg, reason) {
+  if (!['paid', 'refunded'].includes(reg.pay_state)) return reg;
+  const rest = reg.amount_yen - (reg.refund_yen || 0);
+  if (rest <= 0 || !reg.stripe_payment_intent) return reg;
+  try {
+    await pay.refund(env, reg, rest, reason);
+  } catch (err) {
+    console.error('refund failed', { registration: reg.id, error: String(err?.message || err).slice(0, 200) });
+    throw err;
+  }
+  await db.markRefunded(env.DB, reg.id, reg.amount_yen);
+  return { ...reg, pay_state: 'refunded', refund_yen: reg.amount_yen };
+}
+
+/**
+ * 支払い画面を作って URL を返す。前の画面が開いていたら閉じる（二重に払われないように）。
+ * 前の画面で支払いが済んでいたら、それを記録して null を返す。
+ */
+async function startCheckout(env, ctx, base, e, reg) {
+  if (reg.stripe_session_id) {
+    const old = await pay.expireSession(env, reg.stripe_session_id);
+    if (['paid', 'no_payment_required'].includes(old?.payment_status)) {
+      await finishPaid(env, ctx, base, old);
+      return null;
+    }
+  }
+  const expiresAt = Math.floor(Date.now() / 1000) + 31 * 60;
+  const session = await pay.createCheckout(env, base, e, reg, expiresAt);
+  await db.setCheckoutSession(env.DB, reg.id, session.id, new Date((expiresAt + 120) * 1000).toISOString());
+  return session.url;
+}
+
+/**
+ * 支払いが済んだ Checkout Session を記録する（Webhook と、支払い後に戻ってきたページの両方から呼ぶ。何度呼んでもよい）。
+ * 期限切れなどで取り消した後に払われていたら、全額を返す。
+ */
+async function finishPaid(env, ctx, base, session) {
+  if (!['paid', 'no_payment_required'].includes(session?.payment_status)) return;
+  const regId = session.metadata?.registration_id || session.client_reference_id;
+  if (!regId) return;
+  const amount = Number(session.amount_total) || 0;
+  const pi = typeof session.payment_intent === 'string' ? session.payment_intent : session.payment_intent?.id || null;
+  if (await db.markPaid(env.DB, regId, { sessionId: session.id, paymentIntent: pi, amount })) {
+    const reg = await db.getRegistration(env.DB, regId);
+    const e = await db.getEvent(env.DB, reg.event_id);
+    ctx.waitUntil(sendMail(env, reg.email, 'confirmed', e, reg, `${base}/r/${reg.manage_token}`));
+    return;
+  }
+  const reg = await db.getRegistration(env.DB, regId);
+  if (reg && reg.status === 'cancelled' && reg.pay_state === 'unpaid' && amount > 0 && pi) {
+    // 取り消した後に払われた：記録して全額を返す
+    await env.DB.prepare(`UPDATE registrations SET pay_state = 'paid', amount_yen = ?2, stripe_payment_intent = ?3, stripe_session_id = ?4 WHERE id = ?1`)
+      .bind(reg.id, amount, pi, session.id)
+      .run();
+    await refundAll(env, { ...reg, pay_state: 'paid', amount_yen: amount, stripe_payment_intent: pi, refund_yen: 0 }, 'late_payment').catch(() => {});
+  }
+}
+
+/** 支払い期限を過ぎた申込みを取り消して、次の人に回す */
+async function sweepHolds(env, ctx, base, eventId = null) {
+  if (!pay.stripeOn(env)) return;
+  for (const reg of await db.listExpiredHolds(env.DB, eventId)) {
+    const { changed, promoted } = await db.cancelRegistration(env.DB, reg, 'system');
+    if (!changed) continue;
+    const e = await db.getEvent(env.DB, reg.event_id);
+    ctx.waitUntil(sendMail(env, reg.email, 'expired', e, reg, ''));
     notifyPromoted(env, ctx, base, e, promoted);
   }
 }
+
+/** 画面に渡すイベントに「カード払いか」をつける */
+const withPay = (env, e) => (e ? { ...e, pay_online: pay.needsPayment(env, e) } : e);
 
 /**
  * イベントの削除。GET は確認ページだけ出す。確認ページの「削除する」（confirm=yes 付きの POST）のときだけ消す。
@@ -210,7 +310,7 @@ async function waitlistPosition(env, reg) {
 }
 
 function notifyPromoted(env, ctx, base, event, promoted) {
-  for (const r of promoted) ctx.waitUntil(sendMail(env, r.email, 'promoted', event, r, `${base}/r/${r.manage_token}`));
+  for (const r of promoted) ctx.waitUntil(sendMail(env, r.email, r.pay_state === 'unpaid' ? 'promoted_pay' : 'promoted', event, r, `${base}/r/${r.manage_token}`));
 }
 
 /* ---------- ルーティング ---------- */
@@ -223,6 +323,10 @@ export default {
       console.error('unhandled', String(e?.stack || e).slice(0, 500));
       return page(v.messagePage('エラーが起きました', '時間をおいてもう一度お試しください。', 500));
     }
+  },
+  // 5分ごと：支払い期限を過ぎた席を空けて、キャンセル待ちに回す
+  async scheduled(controller, env, ctx) {
+    await sweepHolds(env, ctx, String(env.PUBLIC_ORIGIN || '').replace(/\/+$/, ''));
   },
 };
 
@@ -248,7 +352,8 @@ async function route(request, env, ctx) {
      （URL を知る本人だけが開け、検索にも載らない） */
   const ownRegistrationPage =
     (method === 'GET' && /^\/r\/[a-z0-9]{20,40}$/.test(path)) ||
-    ((method === 'GET' || method === 'POST') && /^\/r\/[a-z0-9]{20,40}\/cancel$/.test(path)) ||
+    ((method === 'GET' || method === 'POST') && /^\/r\/[a-z0-9]{20,40}\/(cancel|pay)$/.test(path)) ||
+    path === '/stripe/webhook' || // Stripe からの知らせ（署名で確かめる）
     /^\/m\/[a-z0-9]{20,40}(\/|$)/.test(path); // 参加者が作ったイベントの管理（作った人にメールで送るリンク）
   if (env.SITE_HIDDEN === 'true' && path !== '/admin' && !path.startsWith('/admin/') && !ownRegistrationPage) {
     if (path === '/robots.txt') {
@@ -283,7 +388,8 @@ async function route(request, env, ctx) {
   }
 
   if ((m = path.match(/^\/e\/([a-z0-9]{4,20})$/)) && method === 'GET') {
-    const e = await db.getEvent(env.DB, m[1]);
+    await sweepHolds(env, ctx, base, m[1]);
+    const e = withPay(env, await db.getEvent(env.DB, m[1]));
     if (!e || e.status === 'draft') return notFound();
     // 主催者（ログイン中）には主催者画面、イベントを作った人には管理画面への入口を出す
     let manage = null;
@@ -294,12 +400,14 @@ async function route(request, env, ctx) {
   }
 
   if ((m = path.match(/^\/e\/([a-z0-9]{4,20})\/apply$/)) && method === 'GET') {
-    const e = await db.getEvent(env.DB, m[1]);
+    await sweepHolds(env, ctx, base, m[1]);
+    const e = withPay(env, await db.getEvent(env.DB, m[1]));
     if (!e || e.status === 'draft') return notFound();
     return html(v.applyPage(e, { now: nowJst(), turnstileSiteKey: env.TURNSTILE_SITE_KEY || '' }), 200, { 'X-Robots-Tag': 'noindex' });
   }
   if ((m = path.match(/^\/e\/([a-z0-9]{4,20})\/apply$/)) && method === 'POST') {
-    const e = await db.getEvent(env.DB, m[1]);
+    await sweepHolds(env, ctx, base, m[1]);
+    const e = withPay(env, await db.getEvent(env.DB, m[1]));
     if (!e || e.status === 'draft') return notFound();
     const f = await request.formData();
     const { values, error } = parseApplyForm(f);
@@ -309,14 +417,62 @@ async function route(request, env, ctx) {
     if (blocker) return again(blocker, 409);
     if (error) return again(error);
     if (!(await verifyTurnstile(env, f, request))) return again('確認に失敗しました。もう一度お試しください。');
-    const r = await db.register(env.DB, e, values);
+    const holdMs = pay.HOLD_NEW_MIN * 60 * 1000;
+    const r = await db.register(env.DB, e, values, e.pay_online ? { amount: e.fee_yen, holdUntil: pay.isoIn(holdMs) } : null);
     if (!r.ok) {
       if (r.reason === 'duplicate') return again('このメールアドレスでは、すでに申し込まれています。申込み時のURLから内容を確認できます。', 409);
       return again(r.reason === 'full' ? '満員のため受付を終了しました。' : '受付は終了しました。', 409);
     }
     const reg = r.registration;
-    const mail = await sendMail(env, reg.email, reg.status, e, reg, `${base}/r/${reg.manage_token}`);
+    const link = `${base}/r/${reg.manage_token}`;
+    if (reg.status === 'confirmed' && reg.pay_state === 'unpaid') {
+      // 席を取っておき、そのまま Stripe の支払い画面へ。閉じてしまっても、メールのリンクから支払える
+      const mail = await sendMail(env, reg.email, 'awaiting', e, reg, link);
+      try {
+        const to = await startCheckout(env, ctx, base, e, reg);
+        if (to) return redirect(to);
+      } catch (err) {
+        console.error('checkout failed', { registration: reg.id, error: String(err?.message || err).slice(0, 200) });
+        return redirect(`/r/${reg.manage_token}?done=apply&payerr=1&mail=${mail === 'sent' ? 1 : 0}`);
+      }
+      return redirect(`/r/${reg.manage_token}?done=apply&mail=${mail === 'sent' ? 1 : 0}`);
+    }
+    const mail = await sendMail(env, reg.email, reg.status, e, reg, link);
     return redirect(`/r/${reg.manage_token}?done=apply&mail=${mail === 'sent' ? 1 : 0}`);
+  }
+
+  /* 支払い（申込み内容のページの「お支払いへ進む」から） */
+  if ((m = path.match(/^\/r\/([a-z0-9]{20,40})\/pay$/)) && method === 'POST') {
+    const reg = await db.getRegistrationByToken(env.DB, m[1]);
+    if (!reg) return notFound();
+    await sweepHolds(env, ctx, base, reg.event_id);
+    const fresh = await db.getRegistration(env.DB, reg.id);
+    const e = await db.getEvent(env.DB, reg.event_id);
+    if (fresh.status !== 'confirmed' || fresh.pay_state !== 'unpaid' || e.status === 'cancelled' || e.starts_at <= nowJst() || !pay.stripeOn(env))
+      return redirect(`/r/${reg.manage_token}`);
+    try {
+      const to = await startCheckout(env, ctx, base, e, fresh);
+      return redirect(to || `/r/${reg.manage_token}`);
+    } catch (err) {
+      console.error('checkout failed', { registration: reg.id, error: String(err?.message || err).slice(0, 200) });
+      return redirect(`/r/${reg.manage_token}?payerr=1`);
+    }
+  }
+
+  /* Stripe からの知らせ（支払いが済んだ） */
+  if (path === '/stripe/webhook' && method === 'POST') {
+    const raw = await request.text();
+    if (!(await pay.verifyWebhook(env, raw, request.headers.get('Stripe-Signature')))) return new Response('bad signature', { status: 400 });
+    let ev;
+    try {
+      ev = JSON.parse(raw);
+    } catch {
+      return new Response('bad json', { status: 400 });
+    }
+    if (ev.type === 'checkout.session.completed' || ev.type === 'checkout.session.async_payment_succeeded') {
+      await finishPaid(env, ctx, base, ev.data?.object);
+    }
+    return new Response('ok');
   }
 
   /* キャンセル（確認メールの「キャンセルする」から）。GET は確認ページだけ出し、取り消すのは POST のとき。
@@ -330,24 +486,57 @@ async function route(request, env, ctx) {
     if (reg.status === 'cancelled') why = 'この申込みは取り消し済みです。';
     else if (e.status === 'cancelled') why = 'このイベントは中止になりました。';
     else if (e.starts_at <= nowJst()) why = '開始時刻を過ぎたため、ここからは取り消せません。主催者にご連絡ください。';
-    if (why) return html(v.cancelConfirmPage(reg, e, { error: why }), method === 'POST' ? 409 : 200, H);
-    if (method === 'GET') return html(v.cancelConfirmPage(reg, e), 200, H);
+    // 支払い済みなら、キャンセル規定にそって返す額
+    const paid = reg.pay_state === 'paid' ? reg.amount_yen : 0;
+    const rate = paid ? pay.refundRate(e, nowJst()) : 0;
+    const refundYen = pay.refundAmount(paid, rate);
+    const refundInfo = paid ? { paid, rate, amount: refundYen } : null;
+    if (why) return html(v.cancelConfirmPage(reg, withPay(env, e), { error: why }), method === 'POST' ? 409 : 200, H);
+    if (method === 'GET') return html(v.cancelConfirmPage(reg, withPay(env, e), { refund: refundInfo }), 200, H);
+    let after = reg;
+    if (refundYen > 0 && reg.stripe_payment_intent) {
+      try {
+        await pay.refund(env, reg, refundYen, 'participant');
+      } catch (err) {
+        console.error('refund failed', { registration: reg.id, error: String(err?.message || err).slice(0, 200) });
+        return html(v.cancelConfirmPage(reg, withPay(env, e), { refund: refundInfo, error: '返金の手続きに失敗したため、取り消していません。時間をおいてもう一度お試しください。' }), 502, H);
+      }
+      await db.markRefunded(env.DB, reg.id, refundYen);
+      after = { ...reg, pay_state: 'refunded', refund_yen: refundYen };
+    }
+    if (reg.pay_state === 'unpaid' && reg.stripe_session_id) await pay.expireSession(env, reg.stripe_session_id);
     const { changed, promoted } = await db.cancelRegistration(env.DB, reg, 'participant');
     if (changed) {
-      ctx.waitUntil(sendMail(env, reg.email, 'cancelled', e, reg, ''));
+      ctx.waitUntil(sendMail(env, reg.email, 'cancelled', e, after, ''));
       notifyPromoted(env, ctx, base, e, promoted);
     }
     return redirect(`/r/${reg.manage_token}?done=cancel`);
   }
 
   if ((m = path.match(/^\/r\/([a-z0-9]{20,40})$/)) && method === 'GET') {
-    const reg = await db.getRegistrationByToken(env.DB, m[1]);
+    let reg = await db.getRegistrationByToken(env.DB, m[1]);
     if (!reg) return notFound();
-    const e = await db.getEvent(env.DB, reg.event_id);
+    // Stripe の支払い画面から戻ってきた：Webhook より先に着くことがあるので、ここでも確かめて記録する
+    const sid = url.searchParams.get('session_id');
+    let justPaid = false;
+    if (sid && pay.stripeOn(env) && reg.pay_state === 'unpaid' && sid === reg.stripe_session_id) {
+      try {
+        await finishPaid(env, ctx, base, await pay.getSession(env, sid));
+      } catch (err) {
+        console.error('session check failed', { registration: reg.id, error: String(err?.message || err).slice(0, 200) });
+      }
+      reg = await db.getRegistration(env.DB, reg.id);
+    }
+    if (url.searchParams.get('paid') === '1' && reg.pay_state === 'paid') justPaid = true;
+    const e = withPay(env, await db.getEvent(env.DB, reg.event_id));
     const done = url.searchParams.get('done');
     return html(
       v.registrationPage(reg, e, {
         justApplied: done === 'apply',
+        justPaid,
+        payError: url.searchParams.get('payerr') === '1',
+        holdUntil: reg.hold_until ? nowJst(Date.parse(reg.hold_until)) : '',
+        now: nowJst(),
         justCancelled: done === 'cancel',
         position: await waitlistPosition(env, reg),
         mailState: url.searchParams.get('mail') === '1' ? 'sent' : '',
@@ -419,7 +608,8 @@ async function route(request, env, ctx) {
     if (m[3] && method === 'POST') {
       const reg = await env.DB.prepare('SELECT * FROM registrations WHERE id = ? AND event_id = ?').bind(m[3], e.id).first();
       if (!reg) return notFound();
-      await cancelByOrganizer(env, ctx, base, reg);
+      const c = await cancelByOrganizer(env, ctx, base, reg);
+      if (c.error) return page(v.messagePage('取り消せませんでした', c.error, 502));
       return redirect(`/m/${token}?flash=cancelled`);
     }
     return notFound();
@@ -461,6 +651,7 @@ async function route(request, env, ctx) {
       return redirect(`/admin/events/${id}?flash=created`);
     }
     if ((m = path.match(/^\/admin\/events\/([a-z0-9]{4,20})$/))) {
+      if (method === 'GET') await sweepHolds(env, ctx, base, m[1]);
       const e = await db.getEvent(env.DB, m[1]);
       if (!e) return notFound();
       if (method === 'GET') {
@@ -491,7 +682,8 @@ async function route(request, env, ctx) {
     if ((m = path.match(/^\/admin\/registrations\/([a-z0-9]{8,20})\/cancel$/)) && method === 'POST') {
       const reg = await env.DB.prepare('SELECT * FROM registrations WHERE id = ?').bind(m[1]).first();
       if (!reg) return notFound();
-      await cancelByOrganizer(env, ctx, base, reg);
+      const c = await cancelByOrganizer(env, ctx, base, reg);
+      if (c.error) return page(v.messagePage('取り消せませんでした', c.error, 502));
       return redirect(`/admin/events/${reg.event_id}?flash=cancelled`);
     }
     return notFound();
