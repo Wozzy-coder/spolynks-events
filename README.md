@@ -43,7 +43,7 @@ npm test                               # miniflare と D1 でのテスト
 
 本番は `https://events.spolynks.com`（D1 はアジア（APAC）に置いた）。
 
-**いまは非公開**：`wrangler.jsonc` の変数 `SITE_HIDDEN` が `"true"` のあいだ、参加者向けのページ（一覧・イベント・申込み）は「準備中」と出し、検索にも載せない。申込み後のページ（`/r/<token>`）とキャンセル（`/r/<token>/cancel`）だけは、メールのリンクから本人が開けるよう見せる。主催者は `/admin` でログインすれば、参加者向けのページもふだんどおり見られる。公開するときは `"false"` にして `npm run deploy`。
+**公開中**（2026-12-19 から）。非公開に戻すときは `wrangler.jsonc` の変数 `SITE_HIDDEN` を `"true"` にして `npm run deploy`。`"true"` のあいだは、参加者向けのページ（一覧・イベント・申込み）は「準備中」と出し、検索にも載せない。申込み後のページ（`/r/<token>`）とキャンセル（`/r/<token>/cancel`）だけは、メールのリンクから本人が開けるよう見せる。主催者は `/admin` でログインすれば、参加者向けのページもふだんどおり見られる。
 
 2回目からはコードを直して `npm run deploy` だけでよい。移行ファイルを足したときは先に `npm run db:migrate:remote`。
 

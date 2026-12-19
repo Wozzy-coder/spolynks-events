@@ -25,7 +25,7 @@
   // 公開するときは "false" にして npm run deploy。
   "vars": {
     "PUBLIC_ORIGIN": "https://events.spolynks.com",
-    "SITE_HIDDEN": "true",
+    "SITE_HIDDEN": "false",
     "MAIL_ENABLED": "true",
     "MAIL_FROM": "Spolynks <noreply@spolynks.com>"
   },
