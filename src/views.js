@@ -251,16 +251,14 @@ const REG_STATUS = {
   cancelled: ['ng', '取り消し済み'],
 };
 
-export function registrationPage(reg, e, { justApplied = false, justCancelled = false, position = 0, mailState = '' }) {
+export function registrationPage(reg, e, { justApplied = false, position = 0, mailState = '' }) {
   const [cls, label] = REG_STATUS[reg.status];
   let lead = '';
   if (justApplied && reg.status === 'confirmed') lead = '<div class="notice ok">お申込みありがとうございます。参加が確定しました。</div>';
   if (justApplied && reg.status === 'waitlisted') lead = `<div class="notice">キャンセル待ち（${position}番目）で受け付けました。繰り上がったら参加確定になります。</div>`;
-  if (justCancelled) lead = '<div class="notice">申込みを取り消しました。</div>';
-  const cancelForm =
-    reg.status !== 'cancelled' && e.status !== 'cancelled'
-      ? `<h2>申込みを取り消す</h2><form method="post" action="/r/${esc(reg.manage_token)}/cancel"><button class="danger" type="submit">取り消す</button></form>`
-      : '';
+  // 参加者自身での取り消しはしない（取り消しは主催者が行う）
+  const cancelNote =
+    reg.status !== 'cancelled' && e.status !== 'cancelled' ? '<p class="muted">キャンセルをご希望の場合は、主催者にご連絡ください。</p>' : '';
   const body = `${lead}<h1>申込み内容</h1>
 <p><span class="badge ${cls}">${label}</span>${reg.status === 'waitlisted' && position ? `<span class="muted">${position}番目</span>` : ''}</p>
 <dl class="info">
@@ -269,7 +267,7 @@ export function registrationPage(reg, e, { justApplied = false, justCancelled = 
 <dt>場所</dt><dd>${esc(e.venue_name)}</dd>
 <dt>参加費</dt><dd>${esc(yen(e.fee_yen))}<br><span class="muted">${PAY_NOTE}</span></dd>
 <dt>お名前</dt><dd>${esc(reg.name)}</dd>
-</dl>${cancelForm}`;
+</dl>${cancelNote}`;
   return layout('申込み内容', body, { extraHead: '<meta name="referrer" content="no-referrer">' }).replace('index,follow', 'noindex,nofollow');
 }
 

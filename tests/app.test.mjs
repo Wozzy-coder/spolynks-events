@@ -128,8 +128,17 @@ test('別サイトからの送信は受けない', async () => {
   assert.equal(r.status, 403);
 });
 
-test('取り消すとキャンセル待ちが繰り上がる', async () => {
-  const r = await post(`/r/${t1}/cancel`, {});
+test('参加者は自分で取り消せない（取り消しボタンも出さない）', async () => {
+  const page = await (await req(`/r/${t1}`)).text();
+  assert.doesNotMatch(page, /\/cancel/);
+  assert.match(page, /主催者にご連絡ください/);
+  assert.equal((await post(`/r/${t1}/cancel`, {})).status, 404);
+  assert.match(await (await req(`/r/${t1}`)).text(), /参加確定/);
+});
+
+test('主催者が取り消すとキャンセル待ちが繰り上がる', async () => {
+  const { id } = await DB.prepare('SELECT id FROM registrations WHERE manage_token = ?').bind(t1).first();
+  const r = await adminPost(`/admin/registrations/${id}/cancel`, {});
   assert.equal(r.status, 303);
   assert.match(await (await req(`/r/${t1}`)).text(), /取り消し済み/);
   assert.match(await (await req(`/r/${t3}`)).text(), /参加確定/);

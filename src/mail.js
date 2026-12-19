@@ -37,7 +37,7 @@ export function buildMail(kind, event, reg, link) {
     `会場：${event.venue_name}${event.venue_address ? `（${event.venue_address}）` : ''}`,
     `参加費：${yen(event.fee_yen)}（${PAY_NOTE}）`,
     '',
-    kind === 'cancelled' || kind === 'event_cancelled' ? '' : `申込み内容の確認・取り消しはこちら：\n${link}`,
+    kind === 'cancelled' || kind === 'event_cancelled' ? '' : `申込み内容の確認はこちら：\n${link}`,
     '',
     'Spolynks',
   ];

@@ -239,7 +239,6 @@ async function route(request, env, ctx) {
     return html(
       v.registrationPage(reg, e, {
         justApplied: done === 'apply',
-        justCancelled: done === 'cancel',
         position: await waitlistPosition(env, reg),
         mailState: url.searchParams.get('mail') === '1' ? 'sent' : '',
       }),
@@ -248,17 +247,6 @@ async function route(request, env, ctx) {
     );
   }
 
-  if ((m = path.match(/^\/r\/([a-z0-9]{20,40})\/cancel$/)) && method === 'POST') {
-    const reg = await db.getRegistrationByToken(env.DB, m[1]);
-    if (!reg) return notFound();
-    const e = await db.getEvent(env.DB, reg.event_id);
-    const { changed, promoted } = await db.cancelRegistration(env.DB, reg, 'participant');
-    if (changed) {
-      ctx.waitUntil(sendMail(env, reg.email, 'cancelled', e, reg, ''));
-      notifyPromoted(env, ctx, base, e, promoted);
-    }
-    return redirect(`/r/${reg.manage_token}?done=cancel`);
-  }
 
   /* 主催者 */
   if (path === '/admin/login') {
