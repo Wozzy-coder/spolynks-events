@@ -169,8 +169,10 @@ async function route(request, env, ctx) {
     if (o && o !== url.origin) return new Response('Forbidden', { status: 403 });
   }
 
-  /* 非公開中（変数 SITE_HIDDEN が "true"）：参加者向けのページは、ログインした主催者にだけ見せる */
-  if (env.SITE_HIDDEN === 'true' && path !== '/admin' && !path.startsWith('/admin/')) {
+  /* 非公開中（変数 SITE_HIDDEN が "true"）：参加者向けのページは、ログインした主催者にだけ見せる。
+     ただし申込み後のページ（/r/<token>）は、メールのリンクから本人が開くので見せる（URL を知る本人だけが開け、検索にも載らない） */
+  const ownRegistrationPage = method === 'GET' && /^\/r\/[a-z0-9]{20,40}$/.test(path);
+  if (env.SITE_HIDDEN === 'true' && path !== '/admin' && !path.startsWith('/admin/') && !ownRegistrationPage) {
     if (path === '/robots.txt') {
       return new Response('User-agent: *\nDisallow: /\n', { headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
     }

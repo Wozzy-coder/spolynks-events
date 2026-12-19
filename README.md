@@ -38,7 +38,7 @@ npm test                               # miniflare と D1 でのテスト
 
 本番は `https://events.spolynks.com`（D1 はアジア（APAC）に置いた）。
 
-**いまは非公開**：`wrangler.jsonc` の変数 `SITE_HIDDEN` が `"true"` のあいだ、参加者向けのページ（一覧・イベント・申込み・申込み後のページ）は「準備中」と出し、検索にも載せない。主催者は `/admin` でログインすれば、参加者向けのページもふだんどおり見られる。公開するときは `"false"` にして `npm run deploy`。
+**いまは非公開**：`wrangler.jsonc` の変数 `SITE_HIDDEN` が `"true"` のあいだ、参加者向けのページ（一覧・イベント・申込み）は「準備中」と出し、検索にも載せない。申込み後のページ（`/r/<token>`）だけは、メールのリンクから本人が開けるよう見せる。主催者は `/admin` でログインすれば、参加者向けのページもふだんどおり見られる。公開するときは `"false"` にして `npm run deploy`。
 
 2回目からはコードを直して `npm run deploy` だけでよい。移行ファイルを足したときは先に `npm run db:migrate:remote`。
 
@@ -74,5 +74,5 @@ npm test                               # miniflare と D1 でのテスト
 | `src/mail.js` | 確認メール |
 | `migrations/` | D1 の移行ファイル（適用済みのファイルは変えない。続きの番号で足す） |
 | `src/static.js` | ロゴ・アイコンを Worker から配る |
-| `public/` | ロゴ・アイコンの元ファイル（`src/static.js` が読み込む。足すときは `src/static.js` にも書く） |
+| `public/` | ロゴ・アイコンの元ファイル（`src/static.js` が読み込む。足すときは `src/static.js` にも書く）。`logo-on-navy.png` はメール用（メールでは SVG が表示されないため） |
 | `tests/` | テスト（`node:test` と miniflare） |

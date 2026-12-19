@@ -219,7 +219,7 @@ test('非公開中（SITE_HIDDEN）は主催者だけが参加者向けのペー
   const { m } = await start({ SITE_HIDDEN: 'true' });
   try {
     const get = (path, headers = {}) => m.dispatchFetch(BASE + path, { redirect: 'manual', headers });
-    for (const path of ['/', '/e/abcd1234', '/r/abcdefghijklmnopqrstu']) {
+    for (const path of ['/', '/e/abcd1234']) {
       const r = await get(path);
       assert.equal(r.status, 503, path);
       assert.match(r.headers.get('X-Robots-Tag'), /noindex/);
@@ -230,12 +230,24 @@ test('非公開中（SITE_HIDDEN）は主催者だけが参加者向けのペー
     assert.match(await (await get('/robots.txt')).text(), /Disallow: \//);
     assert.equal((await get('/logo-on-navy.svg')).status, 200);
     assert.equal((await get('/admin/login')).status, 200);
+    // 申込み後のページはメールのリンクから本人が開くので、非公開中でも見せる（無い URL は 404）
+    assert.equal((await get('/r/abcdefghijklmnopqrstu')).status, 404);
 
     const login = await m.dispatchFetch(`${BASE}/admin/login`, { method: 'POST', redirect: 'manual', body: form({ password: 'secret-pass' }), headers: { 'Content-Type': 'application/x-www-form-urlencoded' } });
     const c = login.headers.get('Set-Cookie').split(';')[0];
     const top = await get('/', { Cookie: c });
     assert.equal(top.status, 200);
     assert.match(await top.text(), /ピックルボールのイベント/);
+
+    // 主催者が試しに申し込んだあと、メールのリンク（ログインしていないブラウザ）から申込み後のページを開ける
+    const mk = await m.dispatchFetch(`${BASE}/admin/events`, { method: 'POST', redirect: 'manual', body: form({ title: '非公開テスト', date: '2099-06-01', start_time: '10:00', end_time: '12:00', location: 'テストコート', capacity: '8', fee_yen: '0', status: 'open', waitlist_present: '1' }), headers: { 'Content-Type': 'application/x-www-form-urlencoded', Cookie: c } });
+    const eid = mk.headers.get('Location').match(/\/admin\/events\/([a-z0-9]+)/)[1];
+    const ap = await m.dispatchFetch(`${BASE}/e/${eid}/apply`, { method: 'POST', redirect: 'manual', body: form({ name: '試し', email: 'try@example.com', phone: '090-1234-5678', website: '' }), headers: { 'Content-Type': 'application/x-www-form-urlencoded', Cookie: c } });
+    const rpath = new URL(ap.headers.get('Location'), BASE).pathname;
+    const mine = await get(rpath);
+    assert.equal(mine.status, 200);
+    assert.match(await mine.text(), /申込み内容/);
+    assert.equal((await get(`/e/${eid}`)).status, 503, 'イベントのページは非公開のまま');
   } finally {
     await m.dispose();
   }
@@ -395,4 +407,25 @@ test('主催者：イベントの削除（参加者がいるあいだは消さ�
   for (const t of ['events WHERE id', 'registrations WHERE event_id', 'event_images WHERE event_id'])
     assert.equal(await DB.prepare(`SELECT 1 FROM ${t} = ?`).bind(id).first(), null, t);
   assert.equal((await req(`/e/${id}`)).status, 404);
+});
+
+test('確認メール：帯つきの見た目、値はエスケープ、取り消し・中止ではリンクを出さない', async () => {
+  const { buildMail } = await import('../src/mail.js');
+  const ev = { title: '<b>テスト</b>', starts_at: '2099-12-25T13:00', ends_at: '2099-12-25T15:00', venue_name: '東京都世田谷区', venue_address: '', fee_yen: 3000 };
+  const reg = { name: '山田 "太郎"' };
+  const m = buildMail('confirmed', ev, reg, 'https://events.spolynks.com/r/abc', 'https://events.spolynks.com');
+  assert.equal(m.subject, '【Spolynks】参加が確定しました：<b>テスト</b>');
+  assert.match(m.html, /<img src="https:\/\/events\.spolynks\.com\/logo-on-navy\.png"/);
+  assert.match(m.html, /background:#D2FA00[^>]*>参加が確定しました</);
+  assert.match(m.html, /href="https:\/\/events\.spolynks\.com\/r\/abc"[^>]*>申込み内容を見る</);
+  assert.match(m.html, /&lt;b&gt;テスト&lt;\/b&gt;/);
+  assert.doesNotMatch(m.html, /<b>テスト/);
+  assert.match(m.html, /山田 &quot;太郎&quot; 様/);
+  assert.match(m.text, /申込み内容の確認はこちら：\nhttps:\/\/events\.spolynks\.com\/r\/abc/);
+  for (const kind of ['cancelled', 'event_cancelled']) {
+    const c = buildMail(kind, ev, reg, 'https://events.spolynks.com/r/abc', 'https://events.spolynks.com');
+    assert.doesNotMatch(c.html, /\/r\/abc/);
+    assert.doesNotMatch(c.text, /\/r\/abc/);
+  }
+  assert.equal((await req('/logo-on-navy.png')).headers.get('Content-Type'), 'image/png');
 });

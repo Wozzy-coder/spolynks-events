@@ -25,27 +25,82 @@ const STATUS_TEXT = {
   event_cancelled: 'イベントが中止になりました',
 };
 
-export function buildMail(kind, event, reg, link) {
+// 種類ごとの本文（帯の下の一文）
+const LEAD_TEXT = {
+  confirmed: '当日お会いできるのを楽しみにしています。',
+  waitlisted: '空きが出たら申込み順に繰り上がります。参加が確定したら、メールでお知らせします。',
+  promoted: 'キャンセルが出たため、キャンセル待ちから参加が確定しました。当日お会いできるのを楽しみにしています。',
+  cancelled: '主催者により、このイベントへの申込みを取り消しました。',
+  event_cancelled: '誠に申し訳ありませんが、このイベントは中止になりました。',
+};
+
+const C = { navy: '#092742', lime: '#D2FA00', gray: '#6B7C93', line: '#dde3ea', bg: '#FEFFFA' };
+const FONT = '-apple-system,BlinkMacSystemFont,&quot;Hiragino Sans&quot;,&quot;Noto Sans JP&quot;,&quot;Yu Gothic&quot;,Meiryo,sans-serif';
+
+/**
+ * 確認メールの件名・本文（テキストと HTML）。
+ * HTML はメールソフトで崩れないよう、表組みとインラインの style だけで組む。
+ * base はロゴ画像の URL に使う（無ければロゴの代わりに文字を出す）。
+ */
+export function buildMail(kind, event, reg, link, base = '') {
   const head = STATUS_TEXT[kind];
   const subject = `【Spolynks】${head}：${event.title}`;
-  const lines = [
+  const place = `${event.venue_name}${event.venue_address ? `（${event.venue_address}）` : ''}`;
+  const showLink = kind !== 'cancelled' && kind !== 'event_cancelled' && !!link;
+  const rows = [
+    ['イベント', event.title],
+    ['日時', fmtRange(event.starts_at, event.ends_at)],
+    ['場所', place],
+    ['参加費', yen(event.fee_yen), PAY_NOTE],
+  ];
+
+  const text = [
     `${reg.name} 様`,
     '',
-    `「${event.title}」について、${head}。`,
+    `${head}。`,
+    LEAD_TEXT[kind],
     '',
-    `日時：${fmtRange(event.starts_at, event.ends_at)}`,
-    `会場：${event.venue_name}${event.venue_address ? `（${event.venue_address}）` : ''}`,
-    `参加費：${yen(event.fee_yen)}（${PAY_NOTE}）`,
+    ...rows.map(([k, val, note]) => `${k}：${val}${note ? `（${note}）` : ''}`),
     '',
-    kind === 'cancelled' || kind === 'event_cancelled' ? '' : `申込み内容の確認はこちら：\n${link}`,
-    '',
+    ...(showLink ? ['申込み内容の確認はこちら：', link, ''] : []),
+    'このメールは送信専用です。',
     'Spolynks',
-  ];
-  const text = lines.join('\n').replace(/\n{3,}/g, '\n\n');
-  const html = `<div style="font-family:sans-serif;line-height:1.7;color:#092742">${text
-    .split('\n')
-    .map((l) => (l.startsWith('https://') || l.startsWith('http://') ? `<a href="${esc(l)}">${esc(l)}</a>` : esc(l)))
-    .join('<br>')}</div>`;
+  ].join('\n');
+
+  const logo = base
+    ? `<img src="${esc(base)}/logo-on-navy.png" width="104" height="26" alt="Spolynks" style="display:block;border:0;height:26px;width:104px;color:#ffffff;font-weight:700;font-size:18px">`
+    : `<span style="color:#ffffff;font-weight:700;font-size:18px">Spolynks</span>`;
+  const rowHtml = rows
+    .map(
+      ([k, val, note], i) => `<tr>
+<td style="padding:12px 0;${i ? `border-top:1px solid ${C.line};` : ''}color:${C.gray};font-size:14px;width:84px;vertical-align:top">${esc(k)}</td>
+<td style="padding:12px 0;${i ? `border-top:1px solid ${C.line};` : ''}color:${C.navy};font-size:14px;font-weight:700;vertical-align:top">${esc(val)}${note ? `<div style="font-weight:400;color:${C.gray};font-size:12px;margin-top:2px">${esc(note)}</div>` : ''}</td>
+</tr>`,
+    )
+    .join('');
+  const button = showLink
+    ? `<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:24px 0 8px"><tr><td style="background:${C.navy};border-radius:999px">
+<a href="${esc(link)}" style="display:inline-block;padding:12px 24px;color:#ffffff;font-size:14px;font-weight:700;text-decoration:none;border-radius:999px">申込み内容を見る</a>
+</td></tr></table>`
+    : '';
+
+  const html = `<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(subject)}</title></head>
+<body style="margin:0;padding:0;background:${C.bg}">
+<div style="display:none;max-height:0;overflow:hidden">${esc(`${head}：${event.title}`)}</div>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:${C.bg}"><tr><td align="center" style="padding:24px 12px">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:560px;background:#ffffff;border:1px solid ${C.line};border-radius:12px;border-collapse:separate;overflow:hidden;font-family:${FONT};line-height:1.7">
+<tr><td style="background:${C.navy};padding:18px 24px;border-radius:12px 12px 0 0">${logo}</td></tr>
+<tr><td style="background:${C.lime};padding:12px 24px;color:${C.navy};font-size:17px;font-weight:700">${esc(head)}</td></tr>
+<tr><td style="padding:24px 24px 8px;color:${C.navy};font-size:15px">
+<p style="margin:0 0 16px">${esc(reg.name)} 様</p>
+<p style="margin:0 0 12px;font-size:14px">${esc(LEAD_TEXT[kind])}</p>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse">${rowHtml}</table>
+${button}
+</td></tr>
+<tr><td style="padding:8px 24px 24px;color:${C.gray};font-size:12px">このメールは送信専用です。</td></tr>
+</table>
+</td></tr></table>
+</body></html>`;
   return { subject, text, html };
 }
 
@@ -53,7 +108,8 @@ export function buildMail(kind, event, reg, link) {
 export async function sendMail(env, to, kind, event, reg, link) {
   if (!mailReady(env)) return 'not-configured';
   try {
-    await env.EMAIL.send({ to, ...sender(env), ...buildMail(kind, event, reg, link) });
+    const base = String(env.PUBLIC_ORIGIN || '').replace(/\/+$/, '');
+    await env.EMAIL.send({ to, ...sender(env), ...buildMail(kind, event, reg, link, base) });
     return 'sent';
   } catch (e) {
     console.error('mail failed', { kind, registration: reg.id, error: String(e?.message || e).slice(0, 200) });
