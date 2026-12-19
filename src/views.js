@@ -41,7 +41,13 @@ button.small,.btn.small{font-size:13px;padding:6px 14px}
 .notice{border-radius:12px;padding:12px 16px;margin:16px 0;background:#eef2f6}
 .notice.ok{background:#f3fcc7}
 .notice.err{background:#fde2e1;color:var(--red)}
-.maplinks{display:flex;gap:8px;flex-wrap:wrap;margin-top:6px}
+.place summary{list-style:none;cursor:pointer;text-decoration:underline;text-decoration-color:#c5cfda;text-underline-offset:4px}
+.place summary::-webkit-details-marker{display:none}
+.place summary:after{content:"";display:inline-block;width:14px;height:14px;margin-left:6px;vertical-align:-2px;background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%236B7C93' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 11l18-8-8 18-2-8z'/%3E%3C/svg%3E") no-repeat center/contain}
+.place-menu{margin-top:8px;border:1px solid var(--line);border-radius:12px;background:#fff;overflow:hidden;max-width:280px}
+.place-menu span{display:block;padding:8px 14px 6px;font-size:12px}
+.place-menu a{display:block;padding:11px 14px;border-top:1px solid var(--line);font-weight:700;text-decoration:none}
+.place-menu a:hover{background:#f2f5f8}
 .chip{display:inline-flex;align-items:center;font-size:13px;font-weight:700;padding:4px 12px;border-radius:999px;border:1px solid var(--line);text-decoration:none;background:#fff}
 .mapframe{display:block;width:100%;height:220px;border:0;border-radius:14px;margin:16px 0 0;background:#eef2f6}
 .cover{display:block;width:100%;aspect-ratio:1/1;object-fit:cover;border-radius:16px;background:#eef2f6}
@@ -137,8 +143,8 @@ ${turnstileSiteKey ? `<div class="f"><div class="cf-turnstile" data-sitekey="${e
   const body = `${e.image_version ? `<div class="hero"><img class="cover" src="${esc(imageUrl(e))}" alt=""><div>${head}</div></div>` : head}
 <dl class="info">
 <dt>日時</dt><dd>${esc(fmtRange(e.starts_at, e.ends_at))}</dd>
-<dt>場所</dt><dd>${esc(e.venue_name)}${e.venue_address ? `<br><span class="muted">${esc(e.venue_address)}</span>` : ''}${e.venue_url ? `<br><a href="${esc(e.venue_url)}" target="_blank" rel="noopener">会場の情報</a>` : ''}
-<div class="maplinks"><a class="chip" target="_blank" rel="noopener" href="${esc(mapLinks(locationQuery(e)).google)}">Googleマップ</a><a class="chip" target="_blank" rel="noopener" href="${esc(mapLinks(locationQuery(e)).apple)}">Appleマップ</a></div></dd>
+<dt>場所</dt><dd><details class="place"><summary>${esc(e.venue_name)}${e.venue_address ? `<br><span class="muted">${esc(e.venue_address)}</span>` : ''}</summary>
+<div class="place-menu"><span class="muted">今いる場所からの経路を開く</span><a target="_blank" rel="noopener" href="${esc(mapLinks(locationQuery(e)).googleRoute)}">Googleマップ</a><a target="_blank" rel="noopener" href="${esc(mapLinks(locationQuery(e)).appleRoute)}">Appleマップ</a></div></details>${e.venue_url ? `<a href="${esc(e.venue_url)}" target="_blank" rel="noopener">会場の情報</a>` : ''}</dd>
 <dt>定員</dt><dd>${esc(e.capacity)}名（参加確定 ${esc(e.confirmed_count)}名）</dd>
 <dt>参加費</dt><dd>${esc(yen(e.fee_yen))}<br><span class="muted">${PAY_NOTE}</span></dd>
 ${e.apply_deadline ? `<dt>締切</dt><dd>${esc(fmtDateTime(e.apply_deadline))}</dd>` : ''}
@@ -227,6 +233,9 @@ export function mapLinks(query) {
   return {
     google: `https://www.google.com/maps/search/?api=1&query=${q}`,
     apple: `https://maps.apple.com/?q=${q}`,
+    // 経路（出発地を省くと、どちらのアプリも現在地から案内する）
+    googleRoute: `https://www.google.com/maps/dir/?api=1&destination=${q}`,
+    appleRoute: `https://maps.apple.com/?daddr=${q}`,
     embed: `https://www.google.com/maps?q=${q}&output=embed`,
   };
 }
