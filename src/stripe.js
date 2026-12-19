@@ -1,5 +1,5 @@
 // 参加費のカード払い（Stripe Checkout）と返金、キャンセル規定。
-// 秘密 STRIPE_SECRET_KEY があるときだけ使う。Spolynks 主催（主催者画面で作成）の有料イベントだけが対象で、
+// 秘密 STRIPE_SECRET_KEY があるときだけ使う。Spolynk Spot 主催（主催者画面で作成）の有料イベントだけが対象で、
 // 参加者が作るイベント（created_by = 'host'）は Stripe Connect をつなぐまで無料のまま。
 import { hmac, safeEqual, fmtDateTime } from './util.js';
 

@@ -1,5 +1,5 @@
 {
-  // Spolynks イベント予約
+  // Spolynk Spot（イベント予約）
   "name": "spolynks-events",
   "main": "src/worker.js",
   "compatibility_date": "2026-05-15",
@@ -38,7 +38,7 @@
   // 秘密（ダッシュボードか `wrangler secret put` で設定）:
   //   ADMIN_PASSWORD            主催者画面のパスワード（必須）
   //   TURNSTILE_SECRET_KEY      任意。設定すると申込みフォームでボット確認をする（TURNSTILE_SITE_KEY も設定）
-  //   STRIPE_SECRET_KEY         任意。設定すると Spolynks 主催の有料イベントでカード払い（Stripe Checkout）を受ける
+  //   STRIPE_SECRET_KEY         任意。設定すると Spolynk Spot 主催の有料イベントでカード払い（Stripe Checkout）を受ける
   //   STRIPE_WEBHOOK_SECRET     STRIPE_SECRET_KEY を使うときは必須。Stripe の Webhook（/stripe/webhook）の署名シークレット
   // 変数: PUBLIC_ORIGIN、SITE_HIDDEN、HOST_EVENTS_ENABLED、MAIL_ENABLED、MAIL_FROM（上の vars で設定）、GOOGLE_MAPS_API_KEY（作成画面の施設候補。リファラー制限つきのブラウザ用キー）、MAIL_REPLY_TO（ダッシュボードで設定）、CONTACT_EMAIL（特定商取引法の表記に出す問い合わせ先。ダッシュボードで設定）、TURNSTILE_SITE_KEY
 }

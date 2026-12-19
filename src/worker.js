@@ -1,5 +1,5 @@
-// Spolynks イベント予約（主催者と参加者をつなぐ申込み受付）。
-// 参加費は、Spolynks 主催の有料イベントだけ Stripe Checkout でカード払い（stripe.js）。
+// Spolynk Spot（イベント予約）（主催者と参加者をつなぐ申込み受付）。
+// 参加費は、Spolynk Spot 主催の有料イベントだけ Stripe Checkout でカード払い（stripe.js）。
 import * as db from './db.js';
 import * as pay from './stripe.js';
 import * as v from './views.js';
@@ -261,7 +261,7 @@ async function declineByOrganizer(env, ctx, base, reg, by = 'organizer') {
   return {};
 }
 
-/** 承認をお願いする相手（Spolynks 主催は CONTACT_EMAIL、参加者が作ったイベントは作った人）と、管理画面のリンク */
+/** 承認をお願いする相手（Spolynk Spot 主催は CONTACT_EMAIL、参加者が作ったイベントは作った人）と、管理画面のリンク */
 function organizerContact(env, base, e) {
   if (e.created_by === 'host') return { email: e.host_email, name: e.host_name, link: `${base}/m/${e.host_token}` };
   const email = String(env.CONTACT_EMAIL || '').trim();

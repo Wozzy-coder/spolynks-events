@@ -1,6 +1,6 @@
 // 画面（サーバーで HTML を組み立てる。JS なしで動く）
 import { policyLines } from './stripe.js';
-import { esc, fmtRange, fmtDateTime, yen, nowJst } from './util.js';
+import { esc, fmtRange, fmtDateTime, yen, nowJst, SERVICE_NAME } from './util.js';
 
 /** UTC の ISO 時刻 → 日本時間 'YYYY-MM-DDTHH:MM' */
 const nowJstOf = (iso) => nowJst(Date.parse(iso));
@@ -166,14 +166,15 @@ dl.info.legal dd ul{margin:0 0 6px;padding-left:1.2em}
 export function layout(title, body, { admin = false, extraHead = '' } = {}) {
   return `<!doctype html><html lang="ja"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>${esc(title)}｜Spolynks</title>
+<title>${esc(title)}｜${esc(SERVICE_NAME)}</title>
+<meta property="og:site_name" content="${esc(SERVICE_NAME)}">
 <meta name="robots" content="${admin ? 'noindex,nofollow' : 'index,follow'}">
 <link rel="icon" href="/favicon.svg" type="image/svg+xml"><link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <style>${CSS}</style>${extraHead}</head><body>
-<header class="top"><div class="in"><a href="${admin ? '/admin' : '/'}"><img src="/logo-on-navy.svg" alt="Spolynks"></a>
+<header class="top"><div class="in"><a href="${admin ? '/admin' : '/'}"><img src="/logo-on-navy.svg" alt="${esc(SERVICE_NAME)}"></a>
 <nav>${admin ? '<a href="/">公開ページ</a><a href="/admin/events/new">イベントを作る</a>' : '<a href="/">イベント一覧</a><a href="/new">イベントを作る</a>'}</nav></div></header>
 <main>${body}</main>
-<footer>Spolynks<a href="/tokushoho">特定商取引法に基づく表記</a></footer></body></html>`;
+<footer>${esc(SERVICE_NAME)}<a href="/tokushoho">特定商取引法に基づく表記</a></footer></body></html>`;
 }
 
 function seatsBadge(e) {
@@ -620,7 +621,7 @@ const FORM_CSS = `
 
 /** 公開範囲の説明（作成画面の「公開範囲」の下に出す。admin-form.js でも同じ文を使う） */
 export const VIS_NOTE = {
-  public: 'Spolynks のイベント一覧に載ります',
+  public: `${SERVICE_NAME} のイベント一覧に載ります`,
   private: 'URL を知っている人だけが開けます（一覧には出ません）',
 };
 
@@ -780,7 +781,7 @@ export function adminEventPage(e, regs, { origin, flash = '', host = null, now =
 <dl class="info"><dt>日時</dt><dd>${esc(fmtRange(e.starts_at, e.ends_at))}</dd><dt>場所</dt><dd>${esc(e.venue_name)}</dd>
 <dt>申込み</dt><dd>確定 ${e.confirmed_count - pendingN}/${e.capacity}名${pendingN ? `・<b>承認待ち ${pendingN}名</b>` : ''}・キャンセル待ち ${e.waitlisted_count}名</dd>
 <dt>参加方法</dt><dd>${e.approval_required ? '承認制<br><span class="muted">申込みを確認して「承認」か「見送る」を選んでください。有料なら承認したときに引き落とし、見送ると請求されません</span>' : '申し込んだら参加確定'}</dd>
-<dt>公開範囲</dt><dd>${e.visibility === 'private' ? '限定公開<br><span class="muted">下の URL を知っている人だけが開けます（一覧には出ません）</span>' : '公開<br><span class="muted">Spolynks のイベント一覧に載ります</span>'}</dd>
+<dt>公開範囲</dt><dd>${e.visibility === 'private' ? '限定公開<br><span class="muted">下の URL を知っている人だけが開けます（一覧には出ません）</span>' : `公開<br><span class="muted">${esc(VIS_NOTE.public)}</span>`}</dd>
 <dt>${e.visibility === 'private' ? '共有用URL' : '公開URL'}</dt><dd><a href="/e/${esc(e.id)}" target="_blank">${esc(publicUrl)}</a>${
        e.status === 'draft'
          ? '<br><span class="muted">下書きのため、まだ公開されていません</span>'

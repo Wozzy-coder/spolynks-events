@@ -1,5 +1,8 @@
 // 共通の小さな道具
 
+/** サービスの表示名（画面・メールに出す名前。ドメイン・URL・リソース名は spolynks のまま） */
+export const SERVICE_NAME = 'Spolynk Spot';
+
 export const esc = (v) =>
   String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 

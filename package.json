@@ -1,7 +1,7 @@
 {
   "name": "spolynks-events",
   "version": "1.0.0",
-  "description": "Spolynks イベント予約",
+  "description": "Spolynk Spot（イベント予約）",
   "scripts": {
     "dev": "wrangler dev",
     "test": "node --test tests/*.test.mjs",
