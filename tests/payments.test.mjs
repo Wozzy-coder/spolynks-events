@@ -143,7 +143,7 @@ test('有料イベント：申し込むと席を取って Stripe の支払い画
   assert.equal(params['line_items[0][price_data][unit_amount]'], '3000');
   assert.equal(params['line_items[0][price_data][currency]'], 'jpy');
   assert.equal(params.allow_promotion_codes, 'true');
-  assert.equal(params['payment_method_types[0]'], 'card');
+  assert.equal(params['payment_method_types[0]'], undefined, '今の Stripe では使えない');
   assert.equal(params.customer_email, 'pay1@example.com');
   assert.match(params.success_url, new RegExp(`/r/${ra.manage_token}\\?paid=1&session_id=\\{CHECKOUT_SESSION_ID\\}$`));
   assert.ok(Number(params.expires_at) - Date.now() / 1000 >= 30 * 60, 'Stripe の支払い画面は30分以上開いておく');
