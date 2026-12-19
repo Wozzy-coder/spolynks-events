@@ -186,6 +186,21 @@ async function cancelByOrganizer(env, ctx, base, reg) {
   }
 }
 
+/**
+ * イベントの削除。GET は確認ページだけ出す。確認ページの「削除する」（confirm=yes 付きの POST）のときだけ消す。
+ * 参加者（キャンセル待ちを含む）がいるあいだは消さない。申込みの記録が消え、連絡もできなくなるため。
+ * 消したら null、そうでなければ出すページ { html, status } を返す。
+ */
+async function deleteWithConfirm(request, env, e, opts) {
+  const active = (e.confirmed_count || 0) + (e.waitlisted_count || 0) > 0;
+  if (request.method === 'GET') return { html: v.deleteConfirmPage(e, { ...opts, error: active ? DELETE_BLOCKED : '' }), status: 200 };
+  if (request.method !== 'POST') return { html: v.deleteConfirmPage(e, opts), status: 405 };
+  const f = await request.formData();
+  if (f.get('confirm') !== 'yes') return { html: v.deleteConfirmPage(e, { ...opts, error: active ? DELETE_BLOCKED : '' }), status: 200 };
+  if (!(await db.deleteEvent(env.DB, e.id))) return { html: v.deleteConfirmPage(e, { ...opts, error: DELETE_BLOCKED }), status: 409 };
+  return null;
+}
+
 const DELETE_BLOCKED = '参加者（キャンセル待ちを含む）がいるイベントは削除できません。先に状態を「中止」にするか、参加者を取り消してください。';
 
 async function waitlistPosition(env, reg) {
@@ -395,8 +410,9 @@ async function route(request, env, ctx) {
       return redirect(`/m/${token}?flash=saved`);
     }
     if (sub === '/edit' && method === 'GET') return html(v.adminEventForm(e, opts), 200, H);
-    if (sub === '/delete' && method === 'POST') {
-      if (!(await db.deleteEvent(env.DB, e.id))) return html(v.adminEventForm(e, { ...opts, error: DELETE_BLOCKED }), 409, H);
+    if (sub === '/delete') {
+      const r = await deleteWithConfirm(request, env, e, { action: `/m/${token}/delete`, back: `/m/${token}/edit` });
+      if (r) return html(r.html, r.status, H);
       return page(v.messagePage('イベントを削除しました', 'イベントと写真を削除しました。', 200));
     }
     if (sub === '/registrations.csv' && method === 'GET') return registrationsCsv(env, e);
@@ -457,11 +473,11 @@ async function route(request, env, ctx) {
         return redirect(`/admin/events/${e.id}?flash=saved`);
       }
     }
-    if ((m = path.match(/^\/admin\/events\/([a-z0-9]{4,20})\/delete$/)) && method === 'POST') {
+    if ((m = path.match(/^\/admin\/events\/([a-z0-9]{4,20})\/delete$/))) {
       const e = await db.getEvent(env.DB, m[1]);
       if (!e) return notFound();
-      // 参加者（キャンセル待ちを含む）がいるあいだは消さない。申込みの記録が消え、連絡もできなくなるため
-      if (!(await db.deleteEvent(env.DB, e.id))) return html(v.adminEventForm(e, { error: DELETE_BLOCKED, mapsKey: env.GOOGLE_MAPS_API_KEY || '' }), 409, H);
+      const r = await deleteWithConfirm(request, env, e, { action: `/admin/events/${e.id}/delete`, back: `/admin/events/${e.id}/edit`, admin: true });
+      if (r) return html(r.html, r.status, H);
       return redirect('/admin?flash=deleted');
     }
     if ((m = path.match(/^\/admin\/events\/([a-z0-9]{4,20})\/edit$/)) && method === 'GET') {

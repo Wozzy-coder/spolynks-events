@@ -385,19 +385,33 @@ test('主催者：イベントの削除（参加者がいるあいだは消さ�
   const c = await postMultipart('/admin/events', f);
   const id = c.headers.get('Location').match(/\/admin\/events\/([a-z0-9]+)/)[1];
 
-  // 編集画面には削除ボタンと確認が出る。新規作成の画面には出ない
+  // 編集画面の「削除する」は確認ページを開くだけ。新規作成の画面には出ない
   const edit = await (await req(`/admin/events/${id}/edit`, { headers: { Cookie: cookie } })).text();
-  assert.match(edit, new RegExp(`action="/admin/events/${id}/delete" data-confirm="[^"]+"`));
+  assert.match(edit, new RegExp(`method="get" action="/admin/events/${id}/delete"`));
+  const conf = await req(`/admin/events/${id}/delete`, { headers: { Cookie: cookie } });
+  assert.equal(conf.status, 200);
+  const confHtml = await conf.text();
+  assert.match(confHtml, /このイベントを削除しますか？/);
+  assert.match(confHtml, /削除テスト/);
+  assert.match(confHtml, /name="confirm" value="yes"/);
+  // 確認なしの POST では消さず、確認ページを出す
+  const noConfirm = await adminPost(`/admin/events/${id}/delete`, {});
+  assert.equal(noConfirm.status, 200);
+  assert.match(await noConfirm.text(), /このイベントを削除しますか？/);
+  assert.ok(await DB.prepare('SELECT 1 FROM events WHERE id = ?').bind(id).first());
   assert.doesNotMatch(await (await req('/admin/events/new', { headers: { Cookie: cookie } })).text(), /\/delete"/);
 
   // ログインしていなければ消せない
-  assert.equal((await post(`/admin/events/${id}/delete`, {})).status, 303);
+  assert.equal((await post(`/admin/events/${id}/delete`, { confirm: 'yes' })).status, 303);
   assert.ok(await DB.prepare('SELECT 1 FROM events WHERE id = ?').bind(id).first());
 
   // 参加者がいるあいだは消さない
   const a = await post(`/e/${id}/apply`, { name: '削除 太郎', email: 'del@example.com', phone: '090-1234-5678', level: '初級', note: '', website: '' });
   assert.equal(a.status, 303);
-  const blocked = await adminPost(`/admin/events/${id}/delete`, {});
+  const blockedPage = await (await req(`/admin/events/${id}/delete`, { headers: { Cookie: cookie } })).text();
+  assert.match(blockedPage, /参加者（キャンセル待ちを含む）がいるイベントは削除できません/);
+  assert.doesNotMatch(blockedPage, /name="confirm"/);
+  const blocked = await adminPost(`/admin/events/${id}/delete`, { confirm: 'yes' });
   assert.equal(blocked.status, 409);
   assert.match(await blocked.text(), /参加者（キャンセル待ちを含む）がいるイベントは削除できません/);
   assert.ok(await DB.prepare('SELECT 1 FROM events WHERE id = ?').bind(id).first());
@@ -405,7 +419,7 @@ test('主催者：イベントの削除（参加者がいるあいだは消さ�
   // 取り消したあとなら、写真・申込みといっしょに消える
   const { id: rid } = await DB.prepare('SELECT id FROM registrations WHERE event_id = ?').bind(id).first();
   await adminPost(`/admin/registrations/${rid}/cancel`, {});
-  const d = await adminPost(`/admin/events/${id}/delete`, {});
+  const d = await adminPost(`/admin/events/${id}/delete`, { confirm: 'yes' });
   assert.equal(d.status, 303);
   assert.equal(d.headers.get('Location'), '/admin?flash=deleted');
   assert.match(await (await req('/admin?flash=deleted', { headers: { Cookie: cookie } })).text(), /イベントを削除しました/);
@@ -534,7 +548,10 @@ test('参加者が作ったイベントの管理：編集（無料のまま）�
 
   const edit = await (await req(`/m/${token}/edit`)).text();
   assert.match(edit, new RegExp(`action="/m/${token}" id="event-form"`));
-  assert.match(edit, new RegExp(`action="/m/${token}/delete" data-confirm=`));
+  assert.match(edit, new RegExp(`method="get" action="/m/${token}/delete"`));
+  assert.match(await (await req(`/m/${token}/delete`)).text(), /このイベントを削除しますか？/);
+  assert.equal((await post(`/m/${token}/delete`, {})).status, 200);
+  assert.ok(await DB.prepare('SELECT 1 FROM events WHERE id = ?').bind(id).first());
   assert.match(edit, /name="fee_yen" type="number" value="0" readonly/);
   assert.doesNotMatch(edit, /name="host_email"/);
   const s = await post(`/m/${token}`, { ...HOST_EVENT, title: '管理テスト（改）', fee_yen: '3000' });
@@ -553,12 +570,12 @@ test('参加者が作ったイベントの管理：編集（無料のまま）�
   const other = await DB.prepare(`SELECT id FROM registrations WHERE event_id <> ? AND status <> 'cancelled' LIMIT 1`).bind(id).first();
   assert.equal((await post(`/m/${token}/registrations/${other.id}/cancel`, {})).status, 404);
   // 参加者がいるあいだは消せない
-  assert.equal((await post(`/m/${token}/delete`, {})).status, 409);
+  assert.equal((await post(`/m/${token}/delete`, { confirm: 'yes' })).status, 409);
   const cx = await post(`/m/${token}/registrations/${rid}/cancel`, {});
   assert.equal(cx.headers.get('Location'), `/m/${token}?flash=cancelled`);
   assert.match(await (await req(`/r/${t}`)).text(), /取り消し済み/);
 
-  const d = await post(`/m/${token}/delete`, {});
+  const d = await post(`/m/${token}/delete`, { confirm: 'yes' });
   assert.equal(d.status, 200);
   assert.match(await d.text(), /イベントを削除しました/);
   assert.equal((await req(`/m/${token}`)).status, 404);

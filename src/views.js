@@ -296,6 +296,23 @@ export function cancelConfirmPage(reg, e, { error = '' } = {}) {
   return layout('キャンセル', body, { extraHead: '<meta name="referrer" content="same-origin">' }).replace('index,follow', 'noindex,nofollow');
 }
 
+/** イベントを消す前の確認ページ。ここで「削除する」を押したときだけ消す（編集画面の「削除する」はこのページを開くだけ） */
+export function deleteConfirmPage(e, { action, back, admin = false, error = '' }) {
+  const info = `<dl class="info">
+<dt>イベント</dt><dd>${esc(e.title)}</dd>
+<dt>日時</dt><dd>${esc(fmtRange(e.starts_at, e.ends_at))}</dd>
+<dt>場所</dt><dd>${esc(e.venue_name)}</dd>
+</dl>`;
+  const backLink = `<p><a class="back" href="${esc(back)}">← もどる</a></p>`;
+  const body = error
+    ? `${backLink}<h1>イベントを削除できません</h1><div class="notice err">${esc(error)}</div>${info}`
+    : `${backLink}<h1>このイベントを削除しますか？</h1>${info}
+<p class="muted">写真や取り消し済みの申込みの記録もいっしょに消えます。削除したあとは元に戻せません。</p>
+<form method="post" action="${esc(action)}"><input type="hidden" name="confirm" value="yes"><button class="danger" type="submit">削除する</button></form>
+<p style="margin-top:16px"><a href="${esc(back)}">やめる</a></p>`;
+  return layout('イベントの削除', body, { admin }).replace('index,follow', 'noindex,nofollow');
+}
+
 export function messagePage(title, text, status = 200) {
   return { html: layout(title, `<h1>${esc(title)}</h1><p>${esc(text)}</p><p><a href="/">イベント一覧へ</a></p>`), status };
 }
@@ -561,7 +578,7 @@ ${host.turnstileSiteKey ? `<div class="cf-turnstile" data-sitekey="${esc(host.tu
 </form>${
     isNew
       ? ''
-      : `<form method="post" action="${P.del}" data-confirm="このイベントを削除します。元に戻せません。よろしいですか？"><button class="danger submit" type="submit">削除する</button></form>`
+      : `<form method="get" action="${P.del}"><button class="danger submit" type="submit">削除する</button></form>`
   }</div>`;
   const turnstile = host?.turnstileSiteKey ? '<script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>' : '';
   const out = layout(isNew ? 'イベントを作る' : 'イベントを編集', body, {
