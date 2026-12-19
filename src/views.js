@@ -41,6 +41,9 @@ button.small,.btn.small{font-size:13px;padding:6px 14px}
 .notice{border-radius:12px;padding:12px 16px;margin:16px 0;background:#eef2f6}
 .notice.ok{background:#f3fcc7}
 .notice.err{background:#fde2e1;color:var(--red)}
+.maplinks{display:flex;gap:8px;flex-wrap:wrap;margin-top:6px}
+.chip{display:inline-flex;align-items:center;font-size:13px;font-weight:700;padding:4px 12px;border-radius:999px;border:1px solid var(--line);text-decoration:none;background:#fff}
+.mapframe{display:block;width:100%;height:220px;border:0;border-radius:14px;margin:16px 0 0;background:#eef2f6}
 .hp{position:absolute;left:-9999px;width:1px;height:1px;overflow:hidden}
 table{width:100%;border-collapse:collapse;font-size:14px}
 th,td{text-align:left;padding:8px 6px;border-bottom:1px solid var(--line);vertical-align:top}
@@ -124,11 +127,13 @@ ${turnstileSiteKey ? `<div class="f"><div class="cf-turnstile" data-sitekey="${e
 <h1>${esc(e.title)}</h1>
 <dl class="info">
 <dt>日時</dt><dd>${esc(fmtRange(e.starts_at, e.ends_at))}</dd>
-<dt>会場</dt><dd>${esc(e.venue_name)}${e.venue_address ? `<br><span class="muted">${esc(e.venue_address)}</span>` : ''}${e.venue_url ? `<br><a href="${esc(e.venue_url)}" target="_blank" rel="noopener">会場の情報</a>` : ''}</dd>
+<dt>場所</dt><dd>${esc(e.venue_name)}${e.venue_address ? `<br><span class="muted">${esc(e.venue_address)}</span>` : ''}${e.venue_url ? `<br><a href="${esc(e.venue_url)}" target="_blank" rel="noopener">会場の情報</a>` : ''}
+<div class="maplinks"><a class="chip" target="_blank" rel="noopener" href="${esc(mapLinks(locationQuery(e)).google)}">Googleマップ</a><a class="chip" target="_blank" rel="noopener" href="${esc(mapLinks(locationQuery(e)).apple)}">Appleマップ</a></div></dd>
 <dt>定員</dt><dd>${esc(e.capacity)}名（参加確定 ${esc(e.confirmed_count)}名）</dd>
 <dt>参加費</dt><dd>${esc(yen(e.fee_yen))}<br><span class="muted">${PAY_NOTE}</span></dd>
 ${e.apply_deadline ? `<dt>締切</dt><dd>${esc(fmtDateTime(e.apply_deadline))}</dd>` : ''}
 </dl>
+<iframe class="mapframe" title="地図" loading="lazy" src="${esc(mapLinks(locationQuery(e)).embed)}"></iframe>
 ${e.description ? `<h2>内容</h2><div class="desc">${esc(e.description)}</div>` : ''}
 ${form}`;
   const extraHead = turnstileSiteKey && !blocker ? '<script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>' : '';
@@ -160,7 +165,7 @@ export function registrationPage(reg, e, { justApplied = false, justCancelled = 
 <dl class="info">
 <dt>イベント</dt><dd><a href="/e/${esc(e.id)}">${esc(e.title)}</a>${e.status === 'cancelled' ? ' <span class="badge ng">中止</span>' : ''}</dd>
 <dt>日時</dt><dd>${esc(fmtRange(e.starts_at, e.ends_at))}</dd>
-<dt>会場</dt><dd>${esc(e.venue_name)}</dd>
+<dt>場所</dt><dd>${esc(e.venue_name)}</dd>
 <dt>参加費</dt><dd>${esc(yen(e.fee_yen))}<br><span class="muted">${PAY_NOTE}</span></dd>
 <dt>お名前</dt><dd>${esc(reg.name)}</dd>
 </dl>${bookmark}${cancelForm}`;
@@ -203,38 +208,132 @@ export function adminListPage(events) {
   );
 }
 
+/** 地図のリンク（API キー不要の公式 URL） */
+export function mapLinks(query) {
+  const q = encodeURIComponent(query);
+  return {
+    google: `https://www.google.com/maps/search/?api=1&query=${q}`,
+    apple: `https://maps.apple.com/?q=${q}`,
+    embed: `https://www.google.com/maps?q=${q}&output=embed`,
+  };
+}
+const locationQuery = (e) => [e?.venue_name, e?.venue_address].filter(Boolean).join(' ');
+
+const ICON = {
+  pin: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s-7-6.2-7-11.5A7 7 0 0 1 19 9.5C19 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/></svg>',
+  text: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 6h14M5 11h14M5 16h9"/></svg>',
+  yen: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4l6 8 6-8M12 12v8M8 13h8M8 17h8"/></svg>',
+  users: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0M16 4.5a3.5 3.5 0 0 1 0 7M18 14a6.5 6.5 0 0 1 3.5 6"/></svg>',
+  level: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 20v-5M12 20V10M19 20V4"/></svg>',
+  wait: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg>',
+  stop: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5h14v14H5z"/><path d="M9 12h6"/></svg>',
+};
+
+const FORM_CSS = `
+.ef{max-width:640px;margin:0 auto}
+.ef-top{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:4px}
+.ef-top a{font-size:14px;color:var(--gray);text-decoration:none}
+.pill{appearance:none;-webkit-appearance:none;width:auto;font-size:13px;font-weight:700;padding:6px 30px 6px 14px;border-radius:999px;border:1px solid var(--line);background:#fff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M3 4.5l3 3 3-3' fill='none' stroke='%23092742' stroke-width='1.6'/%3E%3C/svg%3E") no-repeat right 10px center/12px}
+.pill.st-open{background-color:var(--lime);border-color:var(--lime)}
+.ef-title{resize:none;overflow:hidden;min-height:0;line-height:1.35;border:0;background:transparent;padding:10px 0 14px;font-size:30px;font-weight:800;letter-spacing:-.01em;border-radius:0}
+.ef-title::placeholder{color:#b9c3cf}
+.ef-title:focus{outline:none;box-shadow:inset 0 -2px 0 var(--lime)}
+.box{background:#fff;border:1px solid var(--line);border-radius:16px;margin:12px 0;overflow:hidden}
+.box svg{width:20px;height:20px;flex:none;fill:none;stroke:var(--gray);stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.when{display:grid;grid-template-columns:auto 1fr;gap:0}
+.when .lbl{padding:14px 16px;color:var(--gray);font-size:14px;display:flex;align-items:center}
+.when .val{display:flex;align-items:center;gap:8px;padding:8px 12px 8px 0;min-width:0}
+.when .val input{width:auto;min-width:0;border:0;background:#f2f5f8;border-radius:10px;padding:8px 12px;font-weight:700}
+.when .val .dash{color:var(--gray)}
+.when .sep{grid-column:1/-1;border-top:1px solid var(--line)}
+.tz{font-size:12px;color:var(--gray);margin-left:auto;padding-right:4px}
+.loc{display:flex;align-items:center;gap:12px;padding:6px 16px}
+.loc input{border:0;padding:10px 0;font-weight:700;background:transparent}
+.loc input:focus{outline:none}
+.loc input::placeholder{font-weight:400;color:var(--gray)}
+.map{display:none;border-top:1px solid var(--line)}
+.map.on{display:block}
+.map iframe{display:block;width:100%;height:200px;border:0;background:#eef2f6}
+.map .links{display:flex;gap:8px;padding:10px 16px;flex-wrap:wrap}
+.chip{display:inline-flex;align-items:center;gap:6px;font-size:13px;font-weight:700;padding:6px 12px;border-radius:999px;border:1px solid var(--line);text-decoration:none;background:#fff}
+.desc-box{display:flex;gap:12px;padding:14px 16px;align-items:flex-start}
+.desc-box textarea{border:0;padding:0;min-height:110px;resize:vertical;background:transparent}
+.desc-box textarea:focus{outline:none}
+.opts-h{font-size:13px;color:var(--gray);font-weight:700;margin:22px 4px 6px}
+.opt{display:flex;align-items:center;gap:12px;padding:4px 16px;min-height:54px}
+.opt+.opt{border-top:1px solid var(--line)}
+.opt .k{flex:1;font-weight:700;font-size:15px}
+.opt .k small{display:block;font-weight:400;color:var(--gray);font-size:12px;line-height:1.4}
+.opt input:not([type=checkbox]){width:11em;text-align:right;border:0;background:transparent;font-weight:700;padding:8px 0}
+.opt input:focus{outline:none;box-shadow:inset 0 -2px 0 var(--lime)}
+.opt input[type=datetime-local]{width:auto;font-size:15px}
+.opt .u{color:var(--gray);font-size:14px;margin-left:-6px}
+.sw{position:relative;width:46px;height:28px;flex:none}
+.sw input{position:absolute;inset:0;opacity:0;margin:0;cursor:pointer;width:100%;height:100%}
+.sw span{position:absolute;inset:0;border-radius:999px;background:#d5dce4;transition:.15s;pointer-events:none}
+.sw span:after{content:"";position:absolute;top:3px;left:3px;width:22px;height:22px;border-radius:50%;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.2);transition:.15s}
+.sw input:checked+span{background:var(--navy)}
+.sw input:checked+span:after{left:21px;background:var(--lime)}
+.sw input:focus-visible+span{outline:2px solid var(--lime);outline-offset:2px}
+.ef .submit{display:block;width:100%;margin-top:24px;padding:15px}
+@media (max-width:560px){.ef-title{font-size:24px}.opt input:not([type=checkbox]){width:8.5em;font-size:15px}.tz{display:none}.when .val input{padding:8px 8px;font-size:15px}.opt.wide{flex-wrap:wrap;padding-bottom:10px}.opt.wide input[type=datetime-local]{width:100%;text-align:left;background:#f2f5f8;border-radius:10px;padding:8px 12px;margin-left:32px}}
+`;
+
 export function adminEventForm(e, { error = '' } = {}) {
   const isNew = !e?.id;
   const v = (k, d = '') => esc(e?.[k] ?? d);
+  const date = (e?.starts_at || '').slice(0, 10);
+  const startT = (e?.starts_at || '').slice(11, 16) || '13:00';
+  const endT = (e?.ends_at || '').slice(11, 16) || '15:00';
+  const status = e?.status || 'draft';
   const statusOpts = [
-    ['draft', '下書き（公開しない）'],
+    ['draft', '下書き'],
     ['open', '受付中'],
-    ['closed', '受付終了（ページは公開）'],
+    ['closed', '受付終了'],
     ['cancelled', '中止'],
   ]
-    .map(([k, l]) => `<option value="${k}"${(e?.status || 'draft') === k ? ' selected' : ''}>${l}</option>`)
+    .map(([k, l]) => `<option value="${k}"${status === k ? ' selected' : ''}>${l}</option>`)
     .join('');
-  return layout(
-    isNew ? 'イベントを作る' : 'イベントを編集',
-    `<h1>${isNew ? 'イベントを作る' : 'イベントを編集'}</h1>${error ? `<div class="notice err">${esc(error)}</div>` : ''}
-<form method="post" action="${isNew ? '/admin/events' : `/admin/events/${esc(e.id)}`}">
-<div class="f"><label for="title">タイトル<span class="req">必須</span></label><input id="title" name="title" required maxlength="100" value="${v('title')}"></div>
-<div class="row"><div class="f"><label for="starts_at">開始<span class="req">必須</span></label><input id="starts_at" name="starts_at" type="datetime-local" required value="${v('starts_at')}"></div>
-<div class="f"><label for="ends_at">終了</label><input id="ends_at" name="ends_at" type="datetime-local" value="${v('ends_at')}"></div></div>
-<div class="f"><label for="apply_deadline">申込み締切（空なら開始時刻まで）</label><input id="apply_deadline" name="apply_deadline" type="datetime-local" value="${v('apply_deadline')}"></div>
-<div class="f"><label for="venue_name">会場名<span class="req">必須</span></label><input id="venue_name" name="venue_name" required maxlength="100" value="${v('venue_name')}"></div>
-<div class="f"><label for="venue_address">住所</label><input id="venue_address" name="venue_address" maxlength="200" value="${v('venue_address')}"></div>
-<div class="f"><label for="venue_url">会場のURL（地図など）</label><input id="venue_url" name="venue_url" type="url" maxlength="300" value="${v('venue_url')}"></div>
-<div class="f"><label for="level">対象レベル</label><input id="level" name="level" maxlength="40" placeholder="初心者〜中級者" value="${v('level')}"></div>
-<div class="row"><div class="f"><label for="capacity">定員<span class="req">必須</span></label><input id="capacity" name="capacity" type="number" min="1" max="500" required value="${v('capacity', 12)}"></div>
-<div class="f"><label for="fee_yen">参加費（円）</label><input id="fee_yen" name="fee_yen" type="number" min="0" max="1000000" value="${v('fee_yen', 0)}"></div></div>
-<div class="f"><label for="description">内容・持ち物など</label><textarea id="description" name="description" maxlength="4000" rows="8">${v('description')}</textarea></div>
-<div class="row"><div class="f"><label for="status">状態</label><select id="status" name="status">${statusOpts}</select></div>
-<div class="f"><label for="waitlist_enabled">満員のとき</label><select id="waitlist_enabled" name="waitlist_enabled"><option value="1"${e?.waitlist_enabled === 0 ? '' : ' selected'}>キャンセル待ちを受け付ける</option><option value="0"${e?.waitlist_enabled === 0 ? ' selected' : ''}>受け付けない</option></select></div></div>
-<button type="submit">${isNew ? '作成する' : '保存する'}</button>
-</form>`,
-    { admin: true },
-  );
+  const loc = locationQuery(e);
+  const links = mapLinks(loc || '東京');
+  const body = `<div class="ef">${error ? `<div class="notice err">${esc(error)}</div>` : ''}
+<form method="post" action="${isNew ? '/admin/events' : `/admin/events/${esc(e.id)}`}" id="event-form">
+<div class="ef-top"><a href="${isNew ? '/admin' : `/admin/events/${esc(e.id)}`}">← もどる</a>
+<select class="pill st-${status}" name="status" aria-label="公開の状態" data-pill>${statusOpts}</select></div>
+
+<textarea class="ef-title" name="title" required maxlength="100" rows="1" placeholder="イベント名" aria-label="イベント名" autocomplete="off" data-autogrow>${v('title')}</textarea>
+
+<div class="box when">
+<div class="lbl">日付</div><div class="val"><input type="date" name="date" required value="${esc(date)}" aria-label="日付"><span class="tz">日本時間</span></div>
+<div class="sep"></div>
+<div class="lbl">時間</div><div class="val"><input type="time" name="start_time" required step="300" value="${esc(startT)}" aria-label="開始"><span class="dash">〜</span><input type="time" name="end_time" step="300" value="${esc(endT)}" aria-label="終了"></div>
+</div>
+
+<div class="box">
+<div class="loc">${ICON.pin}<input name="location" required maxlength="160" placeholder="場所を入力（施設名や住所）" aria-label="場所" value="${esc(loc)}" autocomplete="off" data-location></div>
+<div class="map${loc ? ' on' : ''}" data-map>
+<iframe title="地図" loading="lazy" referrerpolicy="no-referrer-when-downgrade" ${loc ? `src="${esc(links.embed)}"` : ''} data-map-frame></iframe>
+<div class="links"><a class="chip" target="_blank" rel="noopener" href="${esc(links.google)}" data-map-google>Googleマップで確認</a><a class="chip" target="_blank" rel="noopener" href="${esc(links.apple)}" data-map-apple>Appleマップで確認</a></div>
+</div></div>
+
+<div class="box desc-box">${ICON.text}<textarea name="description" maxlength="4000" placeholder="説明を追加（内容・持ち物・集合場所など）" aria-label="説明">${v('description')}</textarea></div>
+
+<div class="opts-h">設定</div>
+<div class="box">
+<label class="opt">${ICON.level}<span class="k">対象レベル</span><input name="level" maxlength="40" placeholder="指定なし" list="levels" value="${v('level')}"></label>
+<label class="opt">${ICON.yen}<span class="k">参加費</span><input name="fee_yen" type="number" min="0" max="1000000" step="100" inputmode="numeric" placeholder="0" value="${v('fee_yen', 3000)}"><span class="u">円</span></label>
+<label class="opt">${ICON.users}<span class="k">定員</span><input name="capacity" type="number" min="1" max="500" required inputmode="numeric" value="${v('capacity', 12)}"><span class="u">名</span></label>
+<label class="opt">${ICON.wait}<span class="k">キャンセル待ち<small>満員のあとも申込みを受け、空きが出たら順に繰り上げ</small></span><span class="sw"><input type="checkbox" name="waitlist" value="1"${e?.waitlist_enabled === 0 ? '' : ' checked'}><span></span></span></label>
+<label class="opt wide">${ICON.stop}<span class="k">申込み締切<small>空欄なら開始時刻まで</small></span><input name="apply_deadline" type="datetime-local" value="${v('apply_deadline')}"></label>
+</div>
+<datalist id="levels"><option value="はじめての方"><option value="初心者〜中級者"><option value="中級者以上"><option value="どなたでも"></datalist>
+<input type="hidden" name="waitlist_present" value="1">
+<button class="primary submit" type="submit">${isNew ? 'イベントを作成' : '保存する'}</button>
+</form></div>`;
+  return layout(isNew ? 'イベントを作る' : 'イベントを編集', body, {
+    admin: true,
+    extraHead: `<style>${FORM_CSS}</style><script src="/admin-form.js" defer></script>`,
+  });
 }
 
 export function adminEventPage(e, regs, { origin, flash = '' }) {

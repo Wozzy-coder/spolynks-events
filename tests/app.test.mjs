@@ -229,3 +229,22 @@ test('SITE_HIDDEN が無ければ誰でも見られる', async () => {
   assert.equal(r.status, 200);
   assert.equal((await req('/robots.txt')).status, 404);
 });
+
+test('新しい作成画面：日付＋時刻、場所1つ、キャンセル待ちのスイッチ', async () => {
+  const page = await (await req('/admin/events/new', { headers: { Cookie: cookie } })).text();
+  assert.match(page, /name="location"/);
+  assert.match(page, /場所を入力/);
+  const c = await adminPost('/admin/events', {
+    title: '新フォーム', date: '2099-02-01', start_time: '10:00', end_time: '12:00',
+    location: 'pickle9 南青山', capacity: '8', fee_yen: '2500', status: 'open', waitlist_present: '1',
+  });
+  assert.equal(c.status, 303);
+  const id = c.headers.get('Location').match(/\/admin\/events\/([a-z0-9]+)/)[1];
+  const row = await DB.prepare('SELECT starts_at, ends_at, venue_name, waitlist_enabled FROM events WHERE id = ?').bind(id).first();
+  assert.deepEqual({ ...row }, { starts_at: '2099-02-01T10:00', ends_at: '2099-02-01T12:00', venue_name: 'pickle9 南青山', waitlist_enabled: 0 });
+  const pub = await (await req(`/e/${id}`)).text();
+  assert.match(pub, /maps\.apple\.com\/\?q=pickle9%20%E5%8D%97%E9%9D%92%E5%B1%B1/);
+  assert.match(pub, /google\.com\/maps\/search\/\?api=1&amp;query=pickle9/);
+  const bad = await adminPost('/admin/events', { title: 'x', date: '2099-02-01', start_time: '12:00', end_time: '10:00', location: 'a', capacity: '8', waitlist_present: '1' });
+  assert.equal(bad.status, 400);
+});

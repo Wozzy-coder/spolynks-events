@@ -13,7 +13,7 @@ const SECURITY_HEADERS = {
   'Referrer-Policy': 'strict-origin-when-cross-origin',
   'X-Frame-Options': 'DENY',
   'Content-Security-Policy':
-    "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src https://challenges.cloudflare.com; frame-src https://challenges.cloudflare.com; img-src 'self' data:; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
+    "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' https://challenges.cloudflare.com; frame-src https://challenges.cloudflare.com https://www.google.com; img-src 'self' data:; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
 };
 
 const html = (body, status = 200, headers = {}) =>
@@ -52,7 +52,7 @@ function parseEventForm(f) {
     starts_at: s('starts_at', 16),
     ends_at: s('ends_at', 16) || null,
     apply_deadline: s('apply_deadline', 16) || null,
-    venue_name: s('venue_name', 100),
+    venue_name: s('venue_name', 160),
     venue_address: s('venue_address', 200),
     venue_url: s('venue_url', 300),
     level: s('level', 40),
@@ -62,12 +62,24 @@ function parseEventForm(f) {
     status: s('status', 20) || 'draft',
     waitlist_enabled: f.get('waitlist_enabled') === '0' ? 0 : 1,
   };
+  // 新しい作成画面：日付＋開始・終了の時刻、場所は1つの欄、キャンセル待ちはスイッチ
+  if (f.has('date')) {
+    const date = s('date', 10), st = s('start_time', 5), en = s('end_time', 5);
+    data.starts_at = `${date}T${st}`;
+    data.ends_at = en ? `${date}T${en}` : null;
+  }
+  if (f.has('location')) {
+    data.venue_name = s('location', 160);
+    data.venue_address = '';
+    data.venue_url = '';
+  }
+  if (f.has('waitlist_present')) data.waitlist_enabled = f.get('waitlist') === '1' ? 1 : 0;
   let error = '';
   if (!data.title) error = 'タイトルを入れてください。';
   else if (!isLocalDateTime(data.starts_at)) error = '開始日時を入れてください。';
   else if (data.ends_at && (!isLocalDateTime(data.ends_at) || data.ends_at <= data.starts_at)) error = '終了は開始より後にしてください。';
   else if (data.apply_deadline && (!isLocalDateTime(data.apply_deadline) || data.apply_deadline > data.starts_at)) error = '申込み締切は開始より前にしてください。';
-  else if (!data.venue_name) error = '会場名を入れてください。';
+  else if (!data.venue_name) error = '場所を入れてください。';
   else if (!Number.isInteger(data.capacity) || data.capacity < 1 || data.capacity > 500) error = '定員は1〜500で入れてください。';
   else if (!Number.isInteger(data.fee_yen) || data.fee_yen < 0) error = '参加費は0以上の数で入れてください。';
   else if (!['draft', 'open', 'closed', 'cancelled'].includes(data.status)) error = '状態が正しくありません。';
