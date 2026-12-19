@@ -41,6 +41,10 @@ button.small,.btn.small{font-size:13px;padding:6px 14px}
 .notice{border-radius:12px;padding:12px 16px;margin:16px 0;background:#eef2f6}
 .notice.ok{background:#f3fcc7}
 .notice.err{background:#fde2e1;color:var(--red)}
+.when-where{margin:10px 0 4px;display:grid;gap:6px}
+.ww{display:flex;gap:8px;align-items:flex-start}
+.ww>svg{width:18px;height:18px;flex:none;margin-top:4px;fill:none;stroke:var(--gray);stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.ww details{flex:1;min-width:0}
 .place summary{list-style:none;cursor:pointer;text-decoration:underline;text-decoration-color:#c5cfda;text-underline-offset:4px}
 .place summary::-webkit-details-marker{display:none}
 .place summary:after{content:"";display:inline-block;width:14px;height:14px;margin-left:6px;vertical-align:-2px;background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%236B7C93' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 11l18-8-8 18-2-8z'/%3E%3C/svg%3E") no-repeat center/contain}
@@ -200,12 +204,12 @@ ${turnstileSiteKey ? `<div class="f"><div class="cf-turnstile" data-sitekey="${e
 <button class="primary" type="submit">${full ? 'キャンセル待ちで申し込む' : 'この内容で申し込む'}</button>
 </form>`;
   const head = `<div>${seatsBadge(e)}${e.level ? `<span class="badge">${esc(e.level)}</span>` : ''}</div>
-<h1>${esc(e.title)}</h1>`;
+<h1>${esc(e.title)}</h1>
+<div class="when-where"><div class="ww">${LIST_ICON.clock}<span>${esc(fmtRange(e.starts_at, e.ends_at))}</span></div>
+<div class="ww">${LIST_ICON.pin}<details class="place"><summary>${esc(e.venue_name)}${e.venue_address ? `<br><span class="muted">${esc(e.venue_address)}</span>` : ''}</summary>
+<div class="place-menu" aria-label="現在地からの経路を開く"><a target="_blank" rel="noopener" href="${esc(mapLinks(locationQuery(e)).googleRoute)}">Googleマップ</a><a target="_blank" rel="noopener" href="${esc(mapLinks(locationQuery(e)).appleRoute)}">Appleマップ</a></div></details>${e.venue_url ? `<a href="${esc(e.venue_url)}" target="_blank" rel="noopener">会場の情報</a>` : ''}</div></div>`;
   const body = `${e.image_version ? `<div class="hero"><img class="cover" src="${esc(imageUrl(e))}" alt=""><div>${head}</div></div>` : head}
 <dl class="info">
-<dt>日時</dt><dd>${esc(fmtRange(e.starts_at, e.ends_at))}</dd>
-<dt>場所</dt><dd><details class="place"><summary>${esc(e.venue_name)}${e.venue_address ? `<br><span class="muted">${esc(e.venue_address)}</span>` : ''}</summary>
-<div class="place-menu" aria-label="現在地からの経路を開く"><a target="_blank" rel="noopener" href="${esc(mapLinks(locationQuery(e)).googleRoute)}">Googleマップ</a><a target="_blank" rel="noopener" href="${esc(mapLinks(locationQuery(e)).appleRoute)}">Appleマップ</a></div></details>${e.venue_url ? `<a href="${esc(e.venue_url)}" target="_blank" rel="noopener">会場の情報</a>` : ''}</dd>
 <dt>定員</dt><dd>${esc(e.capacity)}名（参加確定 ${esc(e.confirmed_count)}名）</dd>
 <dt>参加費</dt><dd>${esc(yen(e.fee_yen))}<br><span class="muted">${PAY_NOTE}</span></dd>
 ${e.apply_deadline ? `<dt>締切</dt><dd>${esc(fmtDateTime(e.apply_deadline))}</dd>` : ''}
