@@ -22,17 +22,18 @@ export const ADMIN_FORM_JS = `(() => {
   const grow = () => { ta.style.height = 'auto'; ta.style.height = ta.scrollHeight + 'px'; };
   ta.addEventListener('input', grow); grow(); window.addEventListener('load', grow); window.addEventListener('resize', grow); if (document.fonts) document.fonts.ready.then(grow);
   ta.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') ev.preventDefault(); });
-  // 写真：選んだら画面で縮小（長辺1600px・JPEG）してから送る。D1 に入る大きさにするため。
+  // 写真：選んだら画面で正方形に切り抜いて縮小（1200px・JPEG）してから送る。D1 に入る大きさにするため。
   const cover = q('[data-cover]'), cin = q('[data-cover-input]'), cimg = q('[data-cover-img]'), rmFlag = q('[data-cover-remove-flag]');
   const shrink = (file) => new Promise((resolve) => {
     const url = URL.createObjectURL(file);
     const im = new Image();
     im.onload = () => {
-      const max = 1600, r = Math.min(1, max / Math.max(im.naturalWidth, im.naturalHeight));
+      // 正方形に中央で切り抜き、1辺1200pxまでに縮小
+      const w = im.naturalWidth, h = im.naturalHeight, side = Math.min(w, h), out = Math.min(1200, side);
       const c = document.createElement('canvas');
-      c.width = Math.round(im.naturalWidth * r); c.height = Math.round(im.naturalHeight * r);
-      const ctx = c.getContext('2d'); ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height);
-      ctx.drawImage(im, 0, 0, c.width, c.height);
+      c.width = out; c.height = out;
+      const ctx = c.getContext('2d'); ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, out, out);
+      ctx.drawImage(im, (w - side) / 2, (h - side) / 2, side, side, 0, 0, out, out);
       URL.revokeObjectURL(url);
       c.toBlob((b) => resolve(b ? new File([b], 'cover.jpg', { type: 'image/jpeg' }) : file), 'image/jpeg', 0.85);
     };
