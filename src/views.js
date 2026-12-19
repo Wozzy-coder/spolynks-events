@@ -399,7 +399,6 @@ const FORM_CSS = `
 .cover-empty{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;color:var(--gray);text-align:center;padding:12px}
 .cover-empty svg{width:34px;height:34px;fill:none;stroke:var(--gray);stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
 .cover-empty b{color:var(--navy);font-size:15px}
-.cover-empty small{font-size:11px;line-height:1.4}
 .cover-pick.has .cover-drop{border-style:solid;border-color:transparent}
 .cover-pick.has .cover-img{display:block}
 .cover-pick.has .cover-empty{display:none}
@@ -408,7 +407,7 @@ const FORM_CSS = `
 .cover-actions button.danger{padding:4px 10px}
 .cover-pick.has .cover-actions{display:flex}
 .ef .submit{display:block;width:100%;margin-top:24px;padding:15px}
-@media (max-width:560px){.ef-head{grid-template-columns:112px 1fr;gap:14px}.cover-empty small{display:none}.ef-title{font-size:22px}.opt input:not([type=checkbox]){width:8.5em;font-size:15px}.tz{display:none}.when .val input{padding:8px 8px;font-size:15px}.opt.wide{flex-wrap:wrap;padding-bottom:10px}.opt.wide input[type=datetime-local]{width:100%;text-align:left;background:#f2f5f8;border-radius:10px;padding:8px 12px;margin-left:32px}}
+@media (max-width:560px){.ef-head{grid-template-columns:112px 1fr;gap:14px}.ef-title{font-size:22px}.opt input:not([type=checkbox]){width:8.5em;font-size:15px}.tz{display:none}.when .val input{padding:8px 8px;font-size:15px}.opt.wide{flex-wrap:wrap;padding-bottom:10px}.opt.wide input[type=datetime-local]{width:100%;text-align:left;background:#f2f5f8;border-radius:10px;padding:8px 12px;margin-left:32px}}
 `;
 
 export function adminEventForm(e, { error = '', mapsKey = '' } = {}) {
@@ -437,7 +436,7 @@ export function adminEventForm(e, { error = '', mapsKey = '' } = {}) {
 <div class="ef-head"><div class="cover-pick${img ? ' has' : ''}" data-cover>
 <label class="cover-drop">
 <img class="cover-img" alt="" ${img ? `src="${esc(img)}"` : ''} data-cover-img>
-<span class="cover-empty">${ICON.photo}<b>写真を追加</b><small>正方形で表示します</small></span>
+<span class="cover-empty">${ICON.photo}<b>写真を追加</b></span>
 <input type="file" name="image" accept="image/jpeg,image/png,image/webp" data-cover-input>
 </label>
 <div class="cover-actions"><button type="button" class="small" data-cover-change>変更</button><button type="button" class="small danger" data-cover-remove>削除</button></div>
