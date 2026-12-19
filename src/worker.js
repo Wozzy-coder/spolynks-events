@@ -196,7 +196,7 @@ async function route(request, env, ctx) {
   }
 
   /* 公開ページ */
-  if (path === '/' && method === 'GET') return html(v.publicListPage(await db.listPublicEvents(env.DB)));
+  if (path === '/' && method === 'GET') return html(v.publicListPage(await db.listPublicEvents(env.DB), { today: nowJst().slice(0, 10) }));
 
   if ((m = path.match(/^\/e\/([a-z0-9]{4,20})$/)) && method === 'GET') {
     const e = await db.getEvent(env.DB, m[1]);

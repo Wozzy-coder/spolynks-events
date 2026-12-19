@@ -278,7 +278,7 @@ test('写真：登録・表示・差し替え・削除、画像でないもの�
   assert.match(img.headers.get('Cache-Control'), /immutable/);
   assert.deepEqual([...new Uint8Array(await img.arrayBuffer())], [...png]);
   assert.match(pub, /og:image" content="https:\/\/events\.test\/img\//);
-  assert.match(await (await req('/')).text(), /class="thumb"/);
+  assert.match(await (await req('/')).text(), /class="ev-img"><img src="\/img\//);
 
   // 画像でないものは断る（拡張子や種類の申告は信用しない）
   const f2 = fd({ title: '偽物' }); f2.append('image', new Blob(['<svg onload=alert(1)>'], { type: 'image/png' }), 'x.png');

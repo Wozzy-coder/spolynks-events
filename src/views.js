@@ -54,9 +54,28 @@ button.small,.btn.small{font-size:13px;padding:6px 14px}
 .hero{display:grid;grid-template-columns:220px 1fr;gap:22px;align-items:center;margin-bottom:16px}
 .hero h1{margin-bottom:0}
 @media (max-width:560px){.hero{grid-template-columns:1fr;gap:12px}}
-.card.has-thumb{display:grid;grid-template-columns:88px 1fr;gap:2px 14px;align-items:start}
-.card .thumb{grid-row:1/4;width:88px;aspect-ratio:1/1;object-fit:cover;border-radius:10px}
-@media (max-width:560px){.card.has-thumb{grid-template-columns:72px 1fr}.card .thumb{width:72px}}
+h2.day{font-size:20px;margin:26px 0 6px}
+h2.day span{color:var(--gray);font-weight:400}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+.ev{--sq:112px;display:flex;gap:16px;padding:14px 0;text-decoration:none;color:var(--navy)}
+.ev+.ev{border-top:1px solid var(--line)}
+.ev-img{flex:none;width:var(--sq);height:var(--sq);border-radius:14px;overflow:hidden;background:var(--navy);display:flex;align-items:center;justify-content:center}
+.ev-img img{width:100%;height:100%;object-fit:cover;display:block}
+.ev-img svg{width:46%;height:46%}
+.ev-body{flex:1;min-width:0;height:var(--sq);display:flex;flex-direction:column;justify-content:space-between;overflow:hidden}
+.ev-top{display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0;font-size:13px;color:var(--gray)}
+.ev-lv{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ev-tags{display:flex;gap:4px;flex:none}
+.ev-tags .badge{margin:0}
+.badge.fee{background:#f3fcc7}
+.ev-t{font-weight:800;font-size:17px;line-height:1.35;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.ev-meta{display:flex;gap:14px;font-size:14px;color:var(--gray);min-width:0;white-space:nowrap}
+.ev-meta span{display:inline-flex;align-items:center;gap:5px;min-width:0}
+.ev-meta svg{width:16px;height:16px;flex:none;fill:none;stroke:var(--gray);stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.ev-meta span:first-child{flex:none}
+.ev-place i{font-style:normal;overflow:hidden;text-overflow:ellipsis}
+a.ev:hover .ev-t{text-decoration:underline}
+@media (max-width:560px){.ev{--sq:96px;gap:12px}.ev-t{font-size:15px}.ev-meta{font-size:13px;gap:10px}}
 .hp{position:absolute;left:-9999px;width:1px;height:1px;overflow:hidden}
 table{width:100%;border-collapse:collapse;font-size:14px}
 th,td{text-align:left;padding:8px 6px;border-bottom:1px solid var(--line);vertical-align:top}
@@ -105,18 +124,47 @@ function seatsBadge(e) {
 
 export const imageUrl = (e) => (e?.image_version ? `/img/${e.id}?v=${e.image_version}` : '');
 
-export function publicListPage(events) {
-  const items = events.length
-    ? events
-        .map(
-          (e) => `<a class="card${e.image_version ? ' has-thumb' : ''}" href="/e/${esc(e.id)}">${e.image_version ? `<img class="thumb" src="${esc(imageUrl(e))}" alt="" loading="lazy">` : ''}
-  <div>${seatsBadge(e)}${e.level ? `<span class="badge">${esc(e.level)}</span>` : ''}</div>
-  <div class="t">${esc(e.title)}</div>
-  <div class="muted">${esc(fmtRange(e.starts_at, e.ends_at))}　${esc(e.venue_name)}　${esc(yen(e.fee_yen))}</div></a>`,
-        )
-        .join('')
-    : '<p class="muted">いま募集中のイベントはありません。</p>';
-  return layout('ピックルボールのイベント', `<h1>ピックルボールのイベント</h1>${items}`);
+const LIST_ICON = {
+  clock: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg>',
+  pin: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s-7-6.2-7-11.5A7 7 0 0 1 19 9.5C19 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/></svg>',
+  mark: '<svg viewBox="-1 -1 66 66" aria-hidden="true"><rect x="6" y="10" width="40" height="22" rx="11" fill="none" stroke="#D2FA00" stroke-width="7" transform="rotate(-20 26 21)"/><rect x="18" y="30" width="40" height="22" rx="11" fill="none" stroke="#FEFFFA" stroke-width="7" transform="rotate(-20 38 41)"/></svg>',
+};
+
+/** 一覧用の短い状態ラベル */
+function listBadge(e) {
+  if (e.status === 'cancelled') return '<span class="badge ng">中止</span>';
+  if (e.status === 'closed') return '<span class="badge">受付終了</span>';
+  const left = e.capacity - e.confirmed_count;
+  if (left > 0) return left <= 3 ? `<span class="badge warn">残り${left}枠</span>` : '';
+  return e.waitlist_enabled ? '<span class="badge warn">キャンセル待ち</span>' : '<span class="badge ng">満員</span>';
+}
+
+const WEEKDAY = ['日曜日', '月曜日', '火曜日', '水曜日', '木曜日', '金曜日', '土曜日'];
+function dayHeading(date, today) {
+  const [y, m, d] = date.split('-').map(Number);
+  const wd = WEEKDAY[new Date(Date.UTC(y, m - 1, d)).getUTCDay()];
+  const t = new Date(`${today}T00:00:00Z`), x = new Date(`${date}T00:00:00Z`);
+  const diff = Math.round((x - t) / 86400000);
+  const label = diff === 0 ? '今日' : diff === 1 ? '明日' : `${m}月${d}日`;
+  return `<h2 class="day">${label}<span> / ${wd}</span></h2>`;
+}
+
+export function publicListPage(events, { today = '' } = {}) {
+  if (!events.length) return layout('ピックルボールのイベント', '<h1>ピックルボールのイベント</h1><p class="muted">いま募集中のイベントはありません。</p>');
+  let html = '', last = '';
+  for (const e of events) {
+    const date = e.starts_at.slice(0, 10);
+    if (date !== last) { html += dayHeading(date, today || date); last = date; }
+    const time = e.ends_at ? `${e.starts_at.slice(11, 16)}〜${e.ends_at.slice(11, 16)}` : e.starts_at.slice(11, 16);
+    html += `<a class="ev" href="/e/${esc(e.id)}">
+<div class="ev-img">${e.image_version ? `<img src="${esc(imageUrl(e))}" alt="" loading="lazy">` : LIST_ICON.mark}</div>
+<div class="ev-body">
+<div class="ev-top"><span class="ev-lv">${esc(e.level)}</span><span class="ev-tags">${e.fee_yen ? `<span class="badge fee">${esc(yen(e.fee_yen))}</span>` : '<span class="badge fee">無料</span>'}${listBadge(e)}</span></div>
+<div class="ev-t">${esc(e.title)}</div>
+<div class="ev-meta"><span>${LIST_ICON.clock}${esc(time)}</span><span class="ev-place">${LIST_ICON.pin}<i>${esc(e.venue_name)}</i></span></div>
+</div></a>`;
+  }
+  return layout('ピックルボールのイベント', `<h1 class="sr">ピックルボールのイベント</h1>${html}`);
 }
 
 /** 受付できるか。できないときは理由の文 */
