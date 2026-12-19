@@ -42,6 +42,17 @@ button.small,.btn.small{font-size:13px;padding:6px 14px}
 .notice.ok{background:#f3fcc7}
 .notice.err{background:#fde2e1;color:var(--red)}
 .when-where{margin:10px 0 4px;display:grid;gap:6px}
+.cta{margin:14px 0 6px}
+.cta .muted{margin:8px 0 0;font-size:13px}
+.btn.primary,button.primary{background:var(--lime);color:var(--navy)}
+.big{display:block;width:100%;text-align:center;padding:14px 22px;font-size:17px}
+.back{font-size:14px;color:var(--gray);text-decoration:none}
+.apply-ev{display:flex;gap:12px;align-items:center;padding:12px;border:1px solid var(--line);border-radius:14px;background:#fff;text-decoration:none;margin:0 0 18px}
+.apply-ev img,.apply-ev .apply-mark{width:56px;height:56px;border-radius:10px;object-fit:cover;flex:none;background:var(--navy);display:flex;align-items:center;justify-content:center}
+.apply-ev .apply-mark svg{width:50%;height:50%}
+.apply-ev b{display:block;font-size:15px;line-height:1.4}
+.apply-ev small{color:var(--gray)}
+@media (min-width:561px){.hero .big{display:inline-block;width:auto;min-width:240px}}
 .mapbox{margin:18px 0 0}
 .mapbox summary{list-style:none;position:relative;cursor:pointer;border-radius:16px;overflow:hidden;border:1px solid var(--line)}
 .mapbox summary::-webkit-details-marker{display:none}
@@ -187,33 +198,16 @@ export function applyBlocker(e, now) {
   return '';
 }
 
-export function eventPage(e, { now, error = '', values = {}, turnstileSiteKey = '', origin = '' }) {
+export function eventPage(e, { now, origin = '' }) {
   const blocker = applyBlocker(e, now);
   const full = e.confirmed_count >= e.capacity;
-  const v = (k) => esc(values[k] ?? '');
-  const levelOpts = ['初めて', '初心者（数回やったことがある）', '初級', '中級', '上級']
-    .map((o) => `<option${values.level === o ? ' selected' : ''}>${o}</option>`)
-    .join('');
-  const form = blocker
+  const cta = blocker
     ? `<div class="notice">${esc(blocker)}</div>`
-    : `<h2>${full ? 'キャンセル待ちに申し込む' : '申し込む'}</h2>
-${full ? '<div class="notice">いまは満員です。キャンセルが出たら申込み順に繰り上がり、確定したらお知らせします。</div>' : ''}
-${error ? `<div class="notice err">${esc(error)}</div>` : ''}
-<form method="post" action="/e/${esc(e.id)}/apply">
-<div class="f"><label for="name">お名前<span class="req">必須</span></label><input id="name" name="name" required maxlength="60" autocomplete="name" value="${v('name')}"></div>
-<div class="f"><label for="email">メールアドレス<span class="req">必須</span></label><input id="email" name="email" type="email" required maxlength="120" autocomplete="email" value="${v('email')}"></div>
-<div class="f"><label for="phone">電話番号（当日の連絡用）</label><input id="phone" name="phone" type="tel" maxlength="20" autocomplete="tel" value="${v('phone')}"></div>
-<div class="f"><label for="level">ピックルボールの経験</label><select id="level" name="level"><option value="">選んでください</option>${levelOpts}</select></div>
-<div class="f"><label for="note">主催者への連絡（任意）</label><textarea id="note" name="note" maxlength="500">${v('note')}</textarea></div>
-<div class="hp" aria-hidden="true"><label for="website">website</label><input id="website" name="website" tabindex="-1" autocomplete="off"></div>
-${turnstileSiteKey ? `<div class="f"><div class="cf-turnstile" data-sitekey="${esc(turnstileSiteKey)}"></div></div>` : ''}
-<p class="muted">${PAY_NOTE}</p>
-<button class="primary" type="submit">${full ? 'キャンセル待ちで申し込む' : 'この内容で申し込む'}</button>
-</form>`;
+    : `<div class="cta"><a class="btn primary big" href="/e/${esc(e.id)}/apply">${full ? 'キャンセル待ちで申し込む' : '申し込む'}</a>${full ? '<p class="muted">いまは満員です。キャンセルが出たら申込み順に繰り上がります。</p>' : ''}</div>`;
   const head = `<div>${seatsBadge(e)}${e.level ? `<span class="badge">${esc(e.level)}</span>` : ''}</div>
 <h1>${esc(e.title)}</h1>
-<div class="when-where"><div class="ww">${LIST_ICON.clock}<span>${esc(fmtRange(e.starts_at, e.ends_at))}</span></div>
-</div>`;
+<div class="when-where"><div class="ww">${LIST_ICON.clock}<span>${esc(fmtRange(e.starts_at, e.ends_at))}</span></div></div>
+${cta}`;
   const body = `${e.image_version ? `<div class="hero"><img class="cover" src="${esc(imageUrl(e))}" alt=""><div>${head}</div></div>` : head}
 <dl class="info">
 <dt>定員</dt><dd>${esc(e.capacity)}名（参加確定 ${esc(e.confirmed_count)}名）</dd>
@@ -222,13 +216,35 @@ ${e.apply_deadline ? `<dt>締切</dt><dd>${esc(fmtDateTime(e.apply_deadline))}</
 </dl>
 <details class="mapbox"><summary aria-label="地図アプリで開く"><iframe title="地図" loading="lazy" tabindex="-1" src="${esc(mapLinks(locationQuery(e)).embed)}"></iframe><span class="map-hint">タップして地図アプリで開く</span></summary>
 <div class="place-menu"><a target="_blank" rel="noopener" href="${esc(mapLinks(locationQuery(e)).googleRoute)}">Googleマップ</a><a target="_blank" rel="noopener" href="${esc(mapLinks(locationQuery(e)).appleRoute)}">Appleマップ</a></div></details>
-${e.description ? `<h2>内容</h2><div class="desc">${esc(e.description)}</div>` : ''}
-${form}`;
-  const extraHead = turnstileSiteKey && !blocker ? '<script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>' : '';
+${e.description ? `<h2>内容</h2><div class="desc">${esc(e.description)}</div>` : ''}`;
   const og = `<meta property="og:title" content="${esc(e.title)}"><meta property="og:type" content="website">${
     e.image_version && origin ? `<meta property="og:image" content="${esc(origin + imageUrl(e))}"><meta name="twitter:card" content="summary_large_image">` : ''
   }`;
-  return layout(e.title, body, { extraHead: og + extraHead });
+  return layout(e.title, body, { extraHead: og });
+}
+
+/** 申込みの入力（「申し込む」を押した次の画面） */
+export function applyPage(e, { now, error = '', values = {}, turnstileSiteKey = '' }) {
+  const blocker = applyBlocker(e, now);
+  const full = e.confirmed_count >= e.capacity;
+  const v = (k) => esc(values[k] ?? '');
+  const summary = `<a class="apply-ev" href="/e/${esc(e.id)}">${e.image_version ? `<img src="${esc(imageUrl(e))}" alt="">` : `<span class="apply-mark">${LIST_ICON.mark}</span>`}
+<span><b>${esc(e.title)}</b><small>${esc(fmtRange(e.starts_at, e.ends_at))}</small></span></a>`;
+  const form = blocker
+    ? `<div class="notice">${esc(blocker)}</div><p><a href="/e/${esc(e.id)}">イベントのページへもどる</a></p>`
+    : `${full ? '<div class="notice">いまは満員です。キャンセルが出たら申込み順に繰り上がり、確定したらお知らせします。</div>' : ''}
+${error ? `<div class="notice err">${esc(error)}</div>` : ''}
+<form method="post" action="/e/${esc(e.id)}/apply">
+<div class="f"><label for="name">お名前<span class="req">必須</span></label><input id="name" name="name" required maxlength="60" autocomplete="name" value="${v('name')}"></div>
+<div class="f"><label for="email">メールアドレス<span class="req">必須</span></label><input id="email" name="email" type="email" required maxlength="120" autocomplete="email" inputmode="email" value="${v('email')}"></div>
+<div class="f"><label for="phone">電話番号<span class="req">必須</span></label><input id="phone" name="phone" type="tel" required maxlength="20" autocomplete="tel" inputmode="tel" placeholder="090-1234-5678" value="${v('phone')}"></div>
+<div class="f"><label for="note">主催者への連絡（任意）</label><textarea id="note" name="note" maxlength="500">${v('note')}</textarea></div>
+<div class="hp" aria-hidden="true"><label for="website">website</label><input id="website" name="website" tabindex="-1" autocomplete="off"></div>
+${turnstileSiteKey ? `<div class="f"><div class="cf-turnstile" data-sitekey="${esc(turnstileSiteKey)}"></div></div>` : ''}
+<button class="primary big" type="submit">${full ? 'キャンセル待ちで申し込む' : 'この内容で申し込む'}</button>
+</form>`;
+  const extraHead = turnstileSiteKey && !blocker ? '<script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>' : '';
+  return layout('申込み', `<p><a class="back" href="/e/${esc(e.id)}">← もどる</a></p><h1>${full ? 'キャンセル待ちに申し込む' : '申し込む'}</h1>${summary}${form}`, { extraHead });
 }
 
 const REG_STATUS = {

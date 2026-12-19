@@ -102,14 +102,15 @@ function parseApplyForm(f) {
   const values = {
     name: oneLine(f.get('name'), 60),
     email: normEmail(oneLine(f.get('email'), 120)),
-    phone: oneLine(f.get('phone'), 20),
+    phone: oneLine(f.get('phone'), 20).replace(/[０-９－ー−]/g, (c) => (/[０-９]/.test(c) ? String.fromCharCode(c.charCodeAt(0) - 0xfee0) : '-')),
     level: oneLine(f.get('level'), 40),
     note: clean(f.get('note'), 500),
   };
   let error = '';
   if (!values.name) error = 'お名前を入れてください。';
   else if (!EMAIL_RE.test(values.email)) error = 'メールアドレスを正しく入れてください。';
-  else if (values.phone && !/^[0-9+\-() ]{6,20}$/.test(values.phone)) error = '電話番号は数字とハイフンで入れてください。';
+  else if (!values.phone) error = '電話番号を入れてください。';
+  else if (!/^[0-9+\-() ]{6,20}$/.test(values.phone)) error = '電話番号は数字とハイフンで入れてください。';
   return { values, error };
 }
 
@@ -201,15 +202,20 @@ async function route(request, env, ctx) {
   if ((m = path.match(/^\/e\/([a-z0-9]{4,20})$/)) && method === 'GET') {
     const e = await db.getEvent(env.DB, m[1]);
     if (!e || e.status === 'draft') return notFound();
-    return html(v.eventPage(e, { now: nowJst(), origin: base, turnstileSiteKey: env.TURNSTILE_SITE_KEY || '' }));
+    return html(v.eventPage(e, { now: nowJst(), origin: base }));
   }
 
+  if ((m = path.match(/^\/e\/([a-z0-9]{4,20})\/apply$/)) && method === 'GET') {
+    const e = await db.getEvent(env.DB, m[1]);
+    if (!e || e.status === 'draft') return notFound();
+    return html(v.applyPage(e, { now: nowJst(), turnstileSiteKey: env.TURNSTILE_SITE_KEY || '' }), 200, { 'X-Robots-Tag': 'noindex' });
+  }
   if ((m = path.match(/^\/e\/([a-z0-9]{4,20})\/apply$/)) && method === 'POST') {
     const e = await db.getEvent(env.DB, m[1]);
     if (!e || e.status === 'draft') return notFound();
     const f = await request.formData();
     const { values, error } = parseApplyForm(f);
-    const again = (msg, status = 400) => html(v.eventPage(e, { now: nowJst(), origin: base, error: msg, values, turnstileSiteKey: env.TURNSTILE_SITE_KEY || '' }), status);
+    const again = (msg, status = 400) => html(v.applyPage(e, { now: nowJst(), error: msg, values, turnstileSiteKey: env.TURNSTILE_SITE_KEY || '' }), status);
     if (f.get('website')) return again('送信できませんでした。'); // ボット対策
     const blocker = v.applyBlocker(e, nowJst());
     if (blocker) return again(blocker, 409);

@@ -141,7 +141,7 @@ test('同時に申し込んでも定員を超えない', async () => {
   const c = await adminPost('/admin/events', { ...EVENT, title: '同時テスト', capacity: '3', waitlist_enabled: '0' });
   const id = c.headers.get('Location').match(/\/admin\/events\/([a-z0-9]+)/)[1];
   const rs = await Promise.all(
-    Array.from({ length: 8 }, (_, i) => post(`/e/${id}/apply`, { name: `人${i}`, email: `p${i}@example.com`, website: '' })),
+    Array.from({ length: 8 }, (_, i) => post(`/e/${id}/apply`, { name: `人${i}`, email: `p${i}@example.com`, phone: '090-0000-0000', website: '' })),
   );
   assert.equal(rs.filter((r) => r.status === 303).length, 3);
   const n = await DB.prepare(`SELECT COUNT(*) AS n FROM registrations WHERE event_id = ? AND status = 'confirmed'`).bind(id).first();
@@ -152,7 +152,7 @@ test('同時に申し込んでも定員を超えない', async () => {
 test('締切を過ぎたら受け付けない', async () => {
   const c = await adminPost('/admin/events', { ...EVENT, title: '過去', starts_at: '2020-01-01T10:00', ends_at: '' });
   const id = c.headers.get('Location').match(/\/admin\/events\/([a-z0-9]+)/)[1];
-  const r = await post(`/e/${id}/apply`, { name: 'x', email: 'late@example.com', website: '' });
+  const r = await post(`/e/${id}/apply`, { name: 'x', email: 'late@example.com', phone: '090-0000-0000', website: '' });
   assert.equal(r.status, 409);
 });
 
@@ -331,4 +331,22 @@ test('GOOGLE_MAPS_API_KEY があれば作成画面で候補を使う', async () 
   } finally {
     await m.dispose();
   }
+});
+
+test('「申し込む」を押してから入力画面に進む。電話番号は必須、全角数字も受け付ける', async () => {
+  const c = await adminPost('/admin/events', { title: '2段階', date: '2099-05-01', start_time: '10:00', location: 'x', capacity: '5', status: 'open', waitlist_present: '1' });
+  const id = c.headers.get('Location').match(/\/admin\/events\/([a-z0-9]+)/)[1];
+  const ev = await (await req(`/e/${id}`)).text();
+  assert.match(ev, new RegExp(`href="/e/${id}/apply">申し込む</a>`));
+  assert.doesNotMatch(ev, /name="email"/);
+  const form = await (await req(`/e/${id}/apply`)).text();
+  assert.match(form, /name="phone" type="tel" required/);
+  assert.doesNotMatch(form, /ピックルボールの経験/);
+  const noPhone = await post(`/e/${id}/apply`, { name: 'a', email: 'np@example.com', website: '' });
+  assert.equal(noPhone.status, 400);
+  assert.match(await noPhone.text(), /電話番号を入れてください/);
+  const zen = await post(`/e/${id}/apply`, { name: 'a', email: 'zen@example.com', phone: '０９０－１２３４－５６７８', website: '' });
+  assert.equal(zen.status, 303);
+  const row = await DB.prepare('SELECT phone FROM registrations WHERE email = ?').bind('zen@example.com').first();
+  assert.equal(row.phone, '090-1234-5678');
 });
