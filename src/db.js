@@ -3,7 +3,8 @@ import { randomId, nowJst } from './util.js';
 
 const COUNTS = `
   (SELECT COUNT(*) FROM registrations r WHERE r.event_id = e.id AND r.status = 'confirmed') AS confirmed_count,
-  (SELECT COUNT(*) FROM registrations r WHERE r.event_id = e.id AND r.status = 'waitlisted') AS waitlisted_count`;
+  (SELECT COUNT(*) FROM registrations r WHERE r.event_id = e.id AND r.status = 'waitlisted') AS waitlisted_count,
+  (SELECT version FROM event_images i WHERE i.event_id = e.id) AS image_version`;
 
 export async function listPublicEvents(db, now = nowJst()) {
   const { results } = await db
@@ -134,4 +135,36 @@ export async function cancelRegistration(db, reg, by) {
     .bind(reg.event_id)
     .all();
   return { changed: true, promoted: now.filter((r) => waitIds.has(r.id)) };
+}
+
+/* ---------- 写真 ---------- */
+
+export const IMAGE_MAX_BYTES = 1_900_000; // D1 の1値の上限（2MB）より少し下
+
+/** 中身の先頭から画像の種類を判定する（拡張子や申告された種類は信用しない） */
+export function sniffImage(bytes) {
+  const b = bytes;
+  if (b.length > 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return 'image/jpeg';
+  if (b.length > 8 && b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47) return 'image/png';
+  if (b.length > 12 && String.fromCharCode(...b.slice(0, 4)) === 'RIFF' && String.fromCharCode(...b.slice(8, 12)) === 'WEBP') return 'image/webp';
+  return null;
+}
+
+export async function saveImage(db, eventId, contentType, bytes) {
+  await db
+    .prepare(
+      `INSERT INTO event_images (event_id, content_type, data, version) VALUES (?, ?, ?, ?)
+       ON CONFLICT(event_id) DO UPDATE SET content_type = excluded.content_type, data = excluded.data, version = excluded.version,
+         updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')`,
+    )
+    .bind(eventId, contentType, bytes, randomId(8))
+    .run();
+}
+
+export async function deleteImage(db, eventId) {
+  await db.prepare('DELETE FROM event_images WHERE event_id = ?').bind(eventId).run();
+}
+
+export async function getImage(db, eventId) {
+  return db.prepare('SELECT content_type, data, version FROM event_images WHERE event_id = ?').bind(eventId).first();
 }

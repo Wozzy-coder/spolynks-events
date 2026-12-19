@@ -13,7 +13,7 @@ const SECURITY_HEADERS = {
   'Referrer-Policy': 'strict-origin-when-cross-origin',
   'X-Frame-Options': 'DENY',
   'Content-Security-Policy':
-    "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' https://challenges.cloudflare.com; frame-src https://challenges.cloudflare.com https://www.google.com; img-src 'self' data:; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
+    "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' https://challenges.cloudflare.com; frame-src https://challenges.cloudflare.com https://www.google.com; img-src 'self' data: blob:; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
 };
 
 const html = (body, status = 200, headers = {}) =>
@@ -85,6 +85,17 @@ function parseEventForm(f) {
   else if (!['draft', 'open', 'closed', 'cancelled'].includes(data.status)) error = '状態が正しくありません。';
   else if (data.venue_url && !/^https?:\/\//.test(data.venue_url)) error = '会場のURLは http:// か https:// で始めてください。';
   return { data, error };
+}
+
+/** フォームの写真。返り値 { bytes, type } / { error } / {}（送られていない） */
+async function readImage(f) {
+  const file = f.get('image');
+  if (!file || typeof file === 'string' || !file.size) return {};
+  if (file.size > db.IMAGE_MAX_BYTES) return { error: '写真が大きすぎます（2MBまで）。小さくしてから選んでください。' };
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  const type = db.sniffImage(bytes);
+  if (!type) return { error: '写真は JPEG・PNG・WebP で選んでください。' };
+  return { bytes, type };
 }
 
 function parseApplyForm(f) {
@@ -167,13 +178,30 @@ async function route(request, env, ctx) {
     }
   }
 
+  /* イベントの写真（下書きのイベントは主催者だけ） */
+  if ((m = path.match(/^\/img\/([a-z0-9]{4,20})$/)) && (method === 'GET' || method === 'HEAD')) {
+    const e = await db.getEvent(env.DB, m[1]);
+    if (!e || (e.status === 'draft' && !(await isAdmin(request, env)))) return notFound();
+    const img = await db.getImage(env.DB, e.id);
+    if (!img) return notFound();
+    const fresh = url.searchParams.get('v') === img.version;
+    return new Response(method === 'HEAD' ? null : new Uint8Array(img.data), {
+      headers: {
+        'Content-Type': img.content_type,
+        'Cache-Control': e.status === 'draft' ? 'private, no-store' : fresh ? 'public, max-age=31536000, immutable' : 'public, max-age=300',
+        'X-Content-Type-Options': 'nosniff',
+        'Content-Security-Policy': "default-src 'none'",
+      },
+    });
+  }
+
   /* 公開ページ */
   if (path === '/' && method === 'GET') return html(v.publicListPage(await db.listPublicEvents(env.DB)));
 
   if ((m = path.match(/^\/e\/([a-z0-9]{4,20})$/)) && method === 'GET') {
     const e = await db.getEvent(env.DB, m[1]);
     if (!e || e.status === 'draft') return notFound();
-    return html(v.eventPage(e, { now: nowJst(), turnstileSiteKey: env.TURNSTILE_SITE_KEY || '' }));
+    return html(v.eventPage(e, { now: nowJst(), origin: base, turnstileSiteKey: env.TURNSTILE_SITE_KEY || '' }));
   }
 
   if ((m = path.match(/^\/e\/([a-z0-9]{4,20})\/apply$/)) && method === 'POST') {
@@ -181,7 +209,7 @@ async function route(request, env, ctx) {
     if (!e || e.status === 'draft') return notFound();
     const f = await request.formData();
     const { values, error } = parseApplyForm(f);
-    const again = (msg, status = 400) => html(v.eventPage(e, { now: nowJst(), error: msg, values, turnstileSiteKey: env.TURNSTILE_SITE_KEY || '' }), status);
+    const again = (msg, status = 400) => html(v.eventPage(e, { now: nowJst(), origin: base, error: msg, values, turnstileSiteKey: env.TURNSTILE_SITE_KEY || '' }), status);
     if (f.get('website')) return again('送信できませんでした。'); // ボット対策
     const blocker = v.applyBlocker(e, nowJst());
     if (blocker) return again(blocker, 409);
@@ -249,9 +277,13 @@ async function route(request, env, ctx) {
     if (path === '/admin' && method === 'GET') return html(v.adminListPage(await db.listAllEvents(env.DB)), 200, H);
     if (path === '/admin/events/new' && method === 'GET') return html(v.adminEventForm(null), 200, H);
     if (path === '/admin/events' && method === 'POST') {
-      const { data, error } = parseEventForm(await request.formData());
-      if (error) return html(v.adminEventForm(data, { error }), 400, H);
+      const f = await request.formData();
+      const { data, error } = parseEventForm(f);
+      const img = await readImage(f);
+      const err = error || img.error;
+      if (err) return html(v.adminEventForm(data, { error: err }), 400, H);
       const id = await db.createEvent(env.DB, data);
+      if (img.bytes) await db.saveImage(env.DB, id, img.type, img.bytes);
       return redirect(`/admin/events/${id}?flash=created`);
     }
     if ((m = path.match(/^\/admin\/events\/([a-z0-9]{4,20})$/))) {
@@ -262,9 +294,14 @@ async function route(request, env, ctx) {
         return html(v.adminEventPage(e, await db.listRegistrations(env.DB, e.id), { origin: base, flash }), 200, H);
       }
       if (method === 'POST') {
-        const { data, error } = parseEventForm(await request.formData());
-        if (error) return html(v.adminEventForm({ ...data, id: e.id }, { error }), 400, H);
+        const f = await request.formData();
+        const { data, error } = parseEventForm(f);
+        const img = await readImage(f);
+        const err = error || img.error;
+        if (err) return html(v.adminEventForm({ ...data, id: e.id, image_version: e.image_version }, { error: err }), 400, H);
         const { promoted } = await db.updateEvent(env.DB, e.id, data);
+        if (img.bytes) await db.saveImage(env.DB, e.id, img.type, img.bytes);
+        else if (f.get('image_remove') === '1') await db.deleteImage(env.DB, e.id);
         const fresh = await db.getEvent(env.DB, e.id);
         notifyPromoted(env, ctx, base, fresh, promoted);
         if (e.status !== 'cancelled' && data.status === 'cancelled') {

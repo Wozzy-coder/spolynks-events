@@ -1,7 +1,7 @@
 // Workers の実行環境（miniflare）と D1 で動かすテスト
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { Miniflare } from 'miniflare';
 
@@ -24,8 +24,10 @@ async function start(bindings = {}) {
     bindings: { ADMIN_PASSWORD: 'secret-pass', ...bindings },
   });
   const db = await m.getD1Database('DB');
-  const sql = readFileSync(`${root}migrations/0001_init.sql`, 'utf8').replace(/--[^\n]*/g, '');
-  for (const stmt of sql.split(';').map((s) => s.trim()).filter(Boolean)) await db.prepare(stmt).run();
+  for (const name of readdirSync(`${root}migrations`).filter((n) => n.endsWith('.sql')).sort()) {
+    const sql = readFileSync(`${root}migrations/${name}`, 'utf8').replace(/--[^\n]*/g, '');
+    for (const stmt of sql.split(';').map((s) => s.trim()).filter(Boolean)) await db.prepare(stmt).run();
+  }
   return { m, db };
 }
 
@@ -38,6 +40,12 @@ const req = (path, init = {}) => mf.dispatchFetch(BASE + path, { redirect: 'manu
 const form = (obj) => new URLSearchParams(obj);
 const post = (path, obj, headers = {}) => req(path, { method: 'POST', body: form(obj), headers: { 'Content-Type': 'application/x-www-form-urlencoded', ...headers } });
 const adminPost = (path, obj) => post(path, obj, { Cookie: cookie });
+// FormData を multipart の本文に直して送る（miniflare に Content-Type を確実に渡すため）
+async function postMultipart(path, fd) {
+  const r = new Response(fd);
+  const body = new Uint8Array(await r.arrayBuffer());
+  return req(path, { method: 'POST', body, headers: { Cookie: cookie, 'Content-Type': r.headers.get('Content-Type') } });
+}
 
 const EVENT = {
   title: '初心者〜中級者 レベル別プレー会',
@@ -247,4 +255,53 @@ test('新しい作成画面：日付＋時刻、場所1つ、キャンセル待�
   assert.match(pub, /google\.com\/maps\/search\/\?api=1&amp;query=pickle9/);
   const bad = await adminPost('/admin/events', { title: 'x', date: '2099-02-01', start_time: '12:00', end_time: '10:00', location: 'a', capacity: '8', waitlist_present: '1' });
   assert.equal(bad.status, 400);
+});
+
+test('写真：登録・表示・差し替え・削除、画像でないものは断る', async () => {
+  const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0, 1, 2, 3]);
+  const fd = (extra = {}) => {
+    const f = new FormData();
+    for (const [k, v] of Object.entries({ title: '写真つき', date: '2099-03-01', start_time: '10:00', end_time: '12:00', location: 'テストコート', capacity: '8', fee_yen: '0', status: 'open', waitlist_present: '1', waitlist: '1', ...extra })) f.append(k, v);
+    return f;
+  };
+  const send = (path, body) => postMultipart(path, body);
+
+  const f1 = fd(); f1.append('image', new Blob([png], { type: 'image/png' }), 'a.png');
+  const c = await send('/admin/events', f1);
+  assert.equal(c.status, 303);
+  const id = c.headers.get('Location').match(/\/admin\/events\/([a-z0-9]+)/)[1];
+  const pub = await (await req(`/e/${id}`)).text();
+  const src = pub.match(/class="cover" src="([^"]+)"/)[1].replace(/&amp;/g, '&');
+  const img = await req(src);
+  assert.equal(img.status, 200);
+  assert.equal(img.headers.get('Content-Type'), 'image/png');
+  assert.match(img.headers.get('Cache-Control'), /immutable/);
+  assert.deepEqual([...new Uint8Array(await img.arrayBuffer())], [...png]);
+  assert.match(pub, /og:image" content="https:\/\/events\.test\/img\//);
+  assert.match(await (await req('/')).text(), /class="thumb"/);
+
+  // 画像でないものは断る（拡張子や種類の申告は信用しない）
+  const f2 = fd({ title: '偽物' }); f2.append('image', new Blob(['<svg onload=alert(1)>'], { type: 'image/png' }), 'x.png');
+  const bad = await send(`/admin/events/${id}`, f2);
+  assert.equal(bad.status, 400);
+  assert.match(await bad.text(), /JPEG・PNG・WebP/);
+
+  // 写真を送らずに保存しても消えない
+  assert.equal((await send(`/admin/events/${id}`, fd())).status, 303);
+  assert.ok(await DB.prepare('SELECT 1 FROM event_images WHERE event_id = ?').bind(id).first());
+
+  // 削除
+  assert.equal((await send(`/admin/events/${id}`, fd({ image_remove: '1' }))).status, 303);
+  assert.equal(await DB.prepare('SELECT 1 FROM event_images WHERE event_id = ?').bind(id).first(), null);
+  assert.equal((await req(`/img/${id}`)).status, 404);
+});
+
+test('下書きのイベントの写真は外から見えない', async () => {
+  const f = new FormData();
+  for (const [k, v] of Object.entries({ title: '下書き写真', date: '2099-03-02', start_time: '10:00', location: 'x', capacity: '8', status: 'draft', waitlist_present: '1' })) f.append(k, v);
+  f.append('image', new Blob([new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 1, 2])], { type: 'image/jpeg' }), 'a.jpg');
+  const c = await postMultipart('/admin/events', f);
+  const id = c.headers.get('Location').match(/\/admin\/events\/([a-z0-9]+)/)[1];
+  assert.equal((await req(`/img/${id}`)).status, 404);
+  assert.equal((await req(`/img/${id}`, { headers: { Cookie: cookie } })).status, 200);
 });

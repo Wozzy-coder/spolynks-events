@@ -44,6 +44,10 @@ button.small,.btn.small{font-size:13px;padding:6px 14px}
 .maplinks{display:flex;gap:8px;flex-wrap:wrap;margin-top:6px}
 .chip{display:inline-flex;align-items:center;font-size:13px;font-weight:700;padding:4px 12px;border-radius:999px;border:1px solid var(--line);text-decoration:none;background:#fff}
 .mapframe{display:block;width:100%;height:220px;border:0;border-radius:14px;margin:16px 0 0;background:#eef2f6}
+.cover{display:block;width:100%;aspect-ratio:16/9;object-fit:cover;border-radius:16px;margin:0 0 16px;background:#eef2f6}
+.card.has-thumb{display:grid;grid-template-columns:120px 1fr;gap:4px 14px;align-items:start}
+.card .thumb{grid-row:1/4;width:120px;aspect-ratio:16/9;object-fit:cover;border-radius:10px}
+@media (max-width:560px){.card.has-thumb{grid-template-columns:1fr}.card .thumb{grid-row:auto;width:100%;margin-bottom:8px}}
 .hp{position:absolute;left:-9999px;width:1px;height:1px;overflow:hidden}
 table{width:100%;border-collapse:collapse;font-size:14px}
 th,td{text-align:left;padding:8px 6px;border-bottom:1px solid var(--line);vertical-align:top}
@@ -76,11 +80,13 @@ function seatsBadge(e) {
   return e.waitlist_enabled ? '<span class="badge warn">満員・キャンセル待ち受付中</span>' : '<span class="badge ng">満員</span>';
 }
 
+export const imageUrl = (e) => (e?.image_version ? `/img/${e.id}?v=${e.image_version}` : '');
+
 export function publicListPage(events) {
   const items = events.length
     ? events
         .map(
-          (e) => `<a class="card" href="/e/${esc(e.id)}">
+          (e) => `<a class="card${e.image_version ? ' has-thumb' : ''}" href="/e/${esc(e.id)}">${e.image_version ? `<img class="thumb" src="${esc(imageUrl(e))}" alt="" loading="lazy">` : ''}
   <div>${seatsBadge(e)}${e.level ? `<span class="badge">${esc(e.level)}</span>` : ''}</div>
   <div class="t">${esc(e.title)}</div>
   <div class="muted">${esc(fmtRange(e.starts_at, e.ends_at))}　${esc(e.venue_name)}　${esc(yen(e.fee_yen))}</div></a>`,
@@ -100,7 +106,7 @@ export function applyBlocker(e, now) {
   return '';
 }
 
-export function eventPage(e, { now, error = '', values = {}, turnstileSiteKey = '' }) {
+export function eventPage(e, { now, error = '', values = {}, turnstileSiteKey = '', origin = '' }) {
   const blocker = applyBlocker(e, now);
   const full = e.confirmed_count >= e.capacity;
   const v = (k) => esc(values[k] ?? '');
@@ -123,7 +129,7 @@ ${turnstileSiteKey ? `<div class="f"><div class="cf-turnstile" data-sitekey="${e
 <p class="muted">${PAY_NOTE}</p>
 <button class="primary" type="submit">${full ? 'キャンセル待ちで申し込む' : 'この内容で申し込む'}</button>
 </form>`;
-  const body = `<div>${seatsBadge(e)}${e.level ? `<span class="badge">${esc(e.level)}</span>` : ''}</div>
+  const body = `${e.image_version ? `<img class="cover" src="${esc(imageUrl(e))}" alt="">` : ''}<div>${seatsBadge(e)}${e.level ? `<span class="badge">${esc(e.level)}</span>` : ''}</div>
 <h1>${esc(e.title)}</h1>
 <dl class="info">
 <dt>日時</dt><dd>${esc(fmtRange(e.starts_at, e.ends_at))}</dd>
@@ -137,7 +143,10 @@ ${e.apply_deadline ? `<dt>締切</dt><dd>${esc(fmtDateTime(e.apply_deadline))}</
 ${e.description ? `<h2>内容</h2><div class="desc">${esc(e.description)}</div>` : ''}
 ${form}`;
   const extraHead = turnstileSiteKey && !blocker ? '<script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>' : '';
-  return layout(e.title, body, { extraHead });
+  const og = `<meta property="og:title" content="${esc(e.title)}"><meta property="og:type" content="website">${
+    e.image_version && origin ? `<meta property="og:image" content="${esc(origin + imageUrl(e))}"><meta name="twitter:card" content="summary_large_image">` : ''
+  }`;
+  return layout(e.title, body, { extraHead: og + extraHead });
 }
 
 const REG_STATUS = {
@@ -226,6 +235,7 @@ const ICON = {
   users: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0M16 4.5a3.5 3.5 0 0 1 0 7M18 14a6.5 6.5 0 0 1 3.5 6"/></svg>',
   level: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 20v-5M12 20V10M19 20V4"/></svg>',
   wait: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg>',
+  photo: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="3"/><circle cx="9" cy="10.5" r="1.8"/><path d="M21 16l-5-5-8 8"/></svg>',
   stop: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5h14v14H5z"/><path d="M9 12h6"/></svg>',
 };
 
@@ -275,6 +285,21 @@ const FORM_CSS = `
 .sw input:checked+span{background:var(--navy)}
 .sw input:checked+span:after{left:21px;background:var(--lime)}
 .sw input:focus-visible+span{outline:2px solid var(--lime);outline-offset:2px}
+.cover-pick{margin:8px 0 4px}
+.cover-drop{position:relative;display:block;aspect-ratio:16/9;border-radius:16px;overflow:hidden;cursor:pointer;background:#fff;border:1.5px dashed #c5cfda;margin:0;font-weight:400}
+.cover-drop:hover{border-color:var(--navy)}
+.cover-drop input{position:absolute;inset:0;opacity:0;cursor:pointer;width:100%;height:100%}
+.cover-img{display:none;width:100%;height:100%;object-fit:cover}
+.cover-empty{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;color:var(--gray);text-align:center;padding:12px}
+.cover-empty svg{width:34px;height:34px;fill:none;stroke:var(--gray);stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+.cover-empty b{color:var(--navy);font-size:15px}
+.cover-empty small{font-size:12px}
+.cover-pick:not(.has) .cover-drop{aspect-ratio:auto;height:150px}
+.cover-pick.has .cover-drop{border-style:solid;border-color:transparent}
+.cover-pick.has .cover-img{display:block}
+.cover-pick.has .cover-empty{display:none}
+.cover-actions{display:none;gap:8px;justify-content:flex-end;margin-top:8px}
+.cover-pick.has .cover-actions{display:flex}
 .ef .submit{display:block;width:100%;margin-top:24px;padding:15px}
 @media (max-width:560px){.ef-title{font-size:24px}.opt input:not([type=checkbox]){width:8.5em;font-size:15px}.tz{display:none}.when .val input{padding:8px 8px;font-size:15px}.opt.wide{flex-wrap:wrap;padding-bottom:10px}.opt.wide input[type=datetime-local]{width:100%;text-align:left;background:#f2f5f8;border-radius:10px;padding:8px 12px;margin-left:32px}}
 `;
@@ -296,11 +321,21 @@ export function adminEventForm(e, { error = '' } = {}) {
     .join('');
   const loc = locationQuery(e);
   const links = mapLinks(loc || '東京');
+  const img = e?.id && e?.image_version ? imageUrl(e) : '';
   const body = `<div class="ef">${error ? `<div class="notice err">${esc(error)}</div>` : ''}
-<form method="post" action="${isNew ? '/admin/events' : `/admin/events/${esc(e.id)}`}" id="event-form">
+<form method="post" enctype="multipart/form-data" action="${isNew ? '/admin/events' : `/admin/events/${esc(e.id)}`}" id="event-form">
 <div class="ef-top"><a href="${isNew ? '/admin' : `/admin/events/${esc(e.id)}`}">← もどる</a>
 <select class="pill st-${status}" name="status" aria-label="公開の状態" data-pill>${statusOpts}</select></div>
 
+<div class="cover-pick${img ? ' has' : ''}" data-cover>
+<label class="cover-drop">
+<img class="cover-img" alt="" ${img ? `src="${esc(img)}"` : ''} data-cover-img>
+<span class="cover-empty">${ICON.photo}<b>写真を追加</b><small>横長（16:9）がきれいに見えます。JPEG・PNG・WebP</small></span>
+<input type="file" name="image" accept="image/jpeg,image/png,image/webp" data-cover-input>
+</label>
+<div class="cover-actions"><button type="button" class="small" data-cover-change>写真を変更</button><button type="button" class="small danger" data-cover-remove>削除</button></div>
+<input type="hidden" name="image_remove" value="0" data-cover-remove-flag>
+</div>
 <textarea class="ef-title" name="title" required maxlength="100" rows="1" placeholder="イベント名" aria-label="イベント名" autocomplete="off" data-autogrow>${v('title')}</textarea>
 
 <div class="box when">
@@ -344,7 +379,7 @@ export function adminEventPage(e, regs, { origin, flash = '' }) {
   const publicUrl = `${origin}/e/${e.id}`;
   return layout(
     e.title,
-    `${flash ? `<div class="notice ok">${esc(flash)}</div>` : ''}<div>${seatsBadge(e)}</div><h1>${esc(e.title)}</h1>
+    `${flash ? `<div class="notice ok">${esc(flash)}</div>` : ''}${e.image_version ? `<img class="cover" src="${esc(imageUrl(e))}" alt="">` : ''}<div>${seatsBadge(e)}</div><h1>${esc(e.title)}</h1>
 <dl class="info"><dt>日時</dt><dd>${esc(fmtRange(e.starts_at, e.ends_at))}</dd><dt>会場</dt><dd>${esc(e.venue_name)}</dd>
 <dt>申込み</dt><dd>確定 ${e.confirmed_count}/${e.capacity}名・キャンセル待ち ${e.waitlisted_count}名</dd>
 <dt>公開URL</dt><dd><a href="/e/${esc(e.id)}" target="_blank">${esc(publicUrl)}</a>${e.status === 'draft' ? '<br><span class="muted">下書きのため、まだ公開されていません</span>' : ''}</dd></dl>

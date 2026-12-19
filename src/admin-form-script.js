@@ -22,6 +22,35 @@ export const ADMIN_FORM_JS = `(() => {
   const grow = () => { ta.style.height = 'auto'; ta.style.height = ta.scrollHeight + 'px'; };
   ta.addEventListener('input', grow); grow(); window.addEventListener('load', grow); window.addEventListener('resize', grow); if (document.fonts) document.fonts.ready.then(grow);
   ta.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') ev.preventDefault(); });
+  // 写真：選んだら画面で縮小（長辺1600px・JPEG）してから送る。D1 に入る大きさにするため。
+  const cover = q('[data-cover]'), cin = q('[data-cover-input]'), cimg = q('[data-cover-img]'), rmFlag = q('[data-cover-remove-flag]');
+  const shrink = (file) => new Promise((resolve) => {
+    const url = URL.createObjectURL(file);
+    const im = new Image();
+    im.onload = () => {
+      const max = 1600, r = Math.min(1, max / Math.max(im.naturalWidth, im.naturalHeight));
+      const c = document.createElement('canvas');
+      c.width = Math.round(im.naturalWidth * r); c.height = Math.round(im.naturalHeight * r);
+      const ctx = c.getContext('2d'); ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height);
+      ctx.drawImage(im, 0, 0, c.width, c.height);
+      URL.revokeObjectURL(url);
+      c.toBlob((b) => resolve(b ? new File([b], 'cover.jpg', { type: 'image/jpeg' }) : file), 'image/jpeg', 0.85);
+    };
+    im.onerror = () => { URL.revokeObjectURL(url); resolve(file); };
+    im.src = url;
+  });
+  cin.addEventListener('change', async () => {
+    const file = cin.files && cin.files[0];
+    if (!file) return;
+    const small = await shrink(file);
+    try { const dt = new DataTransfer(); dt.items.add(small); cin.files = dt.files; } catch (e) {}
+    cimg.src = URL.createObjectURL(cin.files[0]);
+    cover.classList.add('has'); rmFlag.value = '0';
+  });
+  q('[data-cover-change]').addEventListener('click', () => cin.click());
+  q('[data-cover-remove]').addEventListener('click', () => {
+    cin.value = ''; cimg.removeAttribute('src'); cover.classList.remove('has'); rmFlag.value = '1';
+  });
   const pill = q('[data-pill]');
   pill.addEventListener('change', () => { pill.className = 'pill st-' + pill.value; });
   const st = q('[name=start_time]'), en = q('[name=end_time]');
