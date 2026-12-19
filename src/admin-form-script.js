@@ -135,6 +135,10 @@ export const ADMIN_FORM_JS = `(() => {
   q('[data-cover-remove]').addEventListener('click', () => {
     cin.value = ''; cimg.removeAttribute('src'); cover.classList.remove('has'); rmFlag.value = '1';
   });
+  const vis = q('[data-vis]'), visNote = q('[data-vis-note]');
+  if (vis && visNote) vis.addEventListener('change', () => {
+    visNote.textContent = vis.value === 'private' ? '一覧には出ず、URL を知っている人だけが開けます' : 'Spolynks のイベント一覧に載ります';
+  });
   const pill = q('[data-pill]');
   pill.addEventListener('change', () => { pill.className = 'pill st-' + pill.value; });
   const st = q('[name=start_time]'), en = q('[name=end_time]');

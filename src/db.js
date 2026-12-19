@@ -8,7 +8,7 @@ const COUNTS = `
 
 export async function listPublicEvents(db, now = nowJst()) {
   const { results } = await db
-    .prepare(`SELECT e.*, ${COUNTS} FROM events e WHERE e.status IN ('open','closed') AND COALESCE(e.ends_at, e.starts_at) >= ? ORDER BY e.starts_at`)
+    .prepare(`SELECT e.*, ${COUNTS} FROM events e WHERE e.status IN ('open','closed') AND e.visibility = 'public' AND COALESCE(e.ends_at, e.starts_at) >= ? ORDER BY e.starts_at`)
     .bind(now)
     .all();
   return results;
@@ -23,7 +23,7 @@ export async function getEvent(db, id) {
   return db.prepare(`SELECT e.*, ${COUNTS} FROM events e WHERE e.id = ?`).bind(id).first();
 }
 
-export const EVENT_FIELDS = ['title', 'starts_at', 'ends_at', 'apply_deadline', 'venue_name', 'venue_address', 'venue_url', 'level', 'capacity', 'fee_yen', 'description', 'status', 'waitlist_enabled'];
+export const EVENT_FIELDS = ['title', 'starts_at', 'ends_at', 'apply_deadline', 'venue_name', 'venue_address', 'venue_url', 'level', 'capacity', 'fee_yen', 'description', 'status', 'waitlist_enabled', 'visibility'];
 
 export async function createEvent(db, data) {
   const id = randomId(8);

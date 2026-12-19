@@ -73,6 +73,8 @@ function parseEventForm(f) {
     description: clean(f.get('description'), 4000),
     status: s('status', 20) || 'draft',
     waitlist_enabled: f.get('waitlist_enabled') === '0' ? 0 : 1,
+    // 公開範囲：public は一覧に載せる、private は URL を知っている人だけ
+    visibility: f.get('visibility') === 'private' ? 'private' : 'public',
   };
   // 新しい作成画面：日付＋開始・終了の時刻、場所は1つの欄、キャンセル待ちはスイッチ
   if (f.has('date')) {
@@ -272,7 +274,8 @@ async function route(request, env, ctx) {
     let manage = null;
     if (await isAdmin(request, env)) manage = { href: `/admin/events/${e.id}`, label: '主催者画面で開く', text: '主催者としてログインしています。' };
     else if (e.host_token && hostTokens(request).includes(e.host_token)) manage = { href: `/m/${e.host_token}`, label: '管理画面を開く', text: 'あなたが作ったイベントです。' };
-    return html(v.eventPage(e, { now: nowJst(), origin: base, manage }));
+    // プライベートは一覧に出さず、検索にも載せない（URL を知っている人だけが開ける）
+    return html(v.eventPage(e, { now: nowJst(), origin: base, manage }), 200, e.visibility === 'private' ? { 'X-Robots-Tag': 'noindex, nofollow' } : {});
   }
 
   if ((m = path.match(/^\/e\/([a-z0-9]{4,20})\/apply$/)) && method === 'GET') {

@@ -209,7 +209,7 @@ export function eventPage(e, { now, origin = '', manage = null }) {
 <div class="when-where"><div class="ww">${LIST_ICON.clock}<span>${esc(fmtRange(e.starts_at, e.ends_at))}</span></div></div>
 ${cta}`;
   const owner = manage
-    ? `<div class="owner-bar"><span>${esc(manage.text)}</span><a class="btn small" href="${esc(manage.href)}">${esc(manage.label)}</a></div>`
+    ? `<div class="owner-bar"><span>${esc(manage.text)}${e.visibility === 'private' ? '<br><span class="muted">プライベートのイベントです（URL を知っている人だけが開けます）</span>' : ''}</span><a class="btn small" href="${esc(manage.href)}">${esc(manage.label)}</a></div>`
     : '';
   const body = `${owner}${e.image_version ? `<div class="hero"><img class="cover" src="${esc(imageUrl(e))}" alt=""><div>${head}</div></div>` : head}
 <dl class="info">
@@ -223,7 +223,8 @@ ${e.description ? `<h2>内容</h2><div class="desc">${esc(e.description)}</div>`
   const og = `<meta property="og:title" content="${esc(e.title)}"><meta property="og:type" content="website">${
     e.image_version && origin ? `<meta property="og:image" content="${esc(origin + imageUrl(e))}"><meta name="twitter:card" content="summary_large_image">` : ''
   }`;
-  return layout(e.title, body, { extraHead: og });
+  const out = layout(e.title, body, { extraHead: og });
+  return e.visibility === 'private' ? out.replace('index,follow', 'noindex,nofollow') : out;
 }
 
 /** 申込みの入力（「申し込む」を押した次の画面） */
@@ -319,7 +320,7 @@ export function adminLoginPage(error = '') {
 export function adminListPage(events, { flash = '' } = {}) {
   const rows = events
     .map(
-      (e) => `<a class="card" href="/admin/events/${esc(e.id)}"><div>${seatsBadge(e)}</div><div class="t">${esc(e.title)}</div>
+      (e) => `<a class="card" href="/admin/events/${esc(e.id)}"><div>${seatsBadge(e)}${e.visibility === 'private' ? '<span class="badge">プライベート</span>' : ''}</div><div class="t">${esc(e.title)}</div>
 <div class="muted">${esc(fmtRange(e.starts_at, e.ends_at))}　確定 ${e.confirmed_count}/${e.capacity}名　キャンセル待ち ${e.waitlisted_count}名</div></a>`,
     )
     .join('');
@@ -354,6 +355,7 @@ const ICON = {
   wait: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg>',
   photo: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="3"/><circle cx="9" cy="10.5" r="1.8"/><path d="M21 16l-5-5-8 8"/></svg>',
   stop: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5h14v14H5z"/><path d="M9 12h6"/></svg>',
+  globe: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.5 2.6 3.5 5.4 3.5 8.5s-1 5.9-3.5 8.5c-2.5-2.6-3.5-5.4-3.5-8.5s1-5.9 3.5-8.5z"/></svg>',
 };
 
 const FORM_CSS = `
@@ -406,6 +408,8 @@ const FORM_CSS = `
 .opt input[type=datetime-local]{width:auto;font-size:15px}
 .opt .u{color:var(--gray);font-size:14px;margin-left:-6px}
 .opt input[readonly]{cursor:pointer}
+.opt select{flex:none;width:auto;min-width:0;border:0;background:transparent;font:inherit;font-weight:700;font-size:15px;color:var(--navy);padding:8px 0;text-align:right;cursor:pointer}
+.opt select:focus{outline:none;box-shadow:inset 0 -2px 0 var(--lime)}
 .opt+.fee-lock,.fee-lock+.opt{border-top:1px solid var(--line)}
 .fee-lock .stripe{display:none;padding:14px 16px 16px;border-top:1px solid var(--line);background:#f7f9fb}
 .fee-lock.show .stripe,.fee-lock:focus-within .stripe{display:block}
@@ -447,6 +451,12 @@ const FORM_CSS = `
 .ef button.danger.submit{margin-top:12px}
 @media (max-width:560px){.ef-head{grid-template-columns:112px 1fr;gap:14px}.ef-title{font-size:22px}.opt input:not([type=checkbox]){width:8.5em;font-size:15px}.tz{display:none}.when .val input{padding:8px 8px;font-size:15px}.opt.wide{flex-wrap:wrap;padding-bottom:10px}.opt.wide input[type=datetime-local]{width:100%;text-align:left;background:#f2f5f8;border-radius:10px;padding:8px 12px;margin-left:32px}}
 `;
+
+/** 公開範囲の説明（作成画面の「公開範囲」の下に出す。admin-form.js でも同じ文を使う） */
+export const VIS_NOTE = {
+  public: 'Spolynks のイベント一覧に載ります',
+  private: '一覧には出ず、URL を知っている人だけが開けます',
+};
 
 /** 参加者が作るイベントで、参加費を変えようとしたときに出す Stripe の案内（ボタンは準備中） */
 const STRIPE_PANEL = `<div class="stripe" id="stripe-note">
@@ -518,6 +528,12 @@ export function adminEventForm(e, { error = '', mapsKey = '', host = null } = {}
 
 <div class="opts-h">設定</div>
 <div class="box">
+<label class="opt">${ICON.globe}<span class="k">公開範囲<small data-vis-note>${e?.visibility === 'private' ? VIS_NOTE.private : VIS_NOTE.public}</small></span><select name="visibility" aria-label="公開範囲" data-vis>${[
+    ['public', 'パブリック'],
+    ['private', 'プライベート'],
+  ]
+    .map(([k, l]) => `<option value="${k}"${(e?.visibility || 'public') === k ? ' selected' : ''}>${l}</option>`)
+    .join('')}</select></label>
 <label class="opt">${ICON.level}<span class="k">対象レベル</span><input name="level" maxlength="40" placeholder="指定なし" list="levels" value="${v('level')}"></label>
 ${
   host
@@ -570,7 +586,8 @@ export function adminEventPage(e, regs, { origin, flash = '', host = null, now =
     `${flash ? `<div class="notice ok">${esc(flash)}</div>` : ''}${e.image_version ? `<div class="hero"><img class="cover" src="${esc(imageUrl(e))}" alt=""><div><div>${seatsBadge(e)}</div><h1>${esc(e.title)}</h1></div></div>` : `<div>${seatsBadge(e)}</div><h1>${esc(e.title)}</h1>`}
 <dl class="info"><dt>日時</dt><dd>${esc(fmtRange(e.starts_at, e.ends_at))}</dd><dt>場所</dt><dd>${esc(e.venue_name)}</dd>
 <dt>申込み</dt><dd>確定 ${e.confirmed_count}/${e.capacity}名・キャンセル待ち ${e.waitlisted_count}名</dd>
-<dt>公開URL</dt><dd><a href="/e/${esc(e.id)}" target="_blank">${esc(publicUrl)}</a>${
+<dt>公開範囲</dt><dd>${e.visibility === 'private' ? 'プライベート<br><span class="muted">一覧には出ず、下の URL を知っている人だけが開けます</span>' : 'パブリック<br><span class="muted">Spolynks のイベント一覧に載ります</span>'}</dd>
+<dt>${e.visibility === 'private' ? '共有用URL' : '公開URL'}</dt><dd><a href="/e/${esc(e.id)}" target="_blank">${esc(publicUrl)}</a>${
        e.status === 'draft'
          ? '<br><span class="muted">下書きのため、まだ公開されていません</span>'
          : now && (e.ends_at || e.starts_at) < now

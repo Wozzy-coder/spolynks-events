@@ -645,3 +645,50 @@ test('管理ページ：終了したイベントには「一覧には出てい�
   await DB.prepare(`UPDATE events SET starts_at = '2020-01-01T10:00', ends_at = '2020-01-01T12:00' WHERE host_token = ?`).bind(token).run();
   assert.match(await (await req(`/m/${token}`)).text(), /終了したイベントのため、一覧には出ていません/);
 });
+
+test('公開範囲：プライベートは一覧に出ず、URL を知っている人だけが開ける（検索にも載せない）', async () => {
+  // 作成画面には公開範囲があり、初めはパブリック
+  for (const f of [await (await req('/new')).text(), await (await req('/admin/events/new', { headers: { Cookie: cookie } })).text()]) {
+    assert.match(f, /<select name="visibility" aria-label="公開範囲" data-vis><option value="public" selected>パブリック<\/option><option value="private">プライベート<\/option><\/select>/);
+    assert.match(f, /Spolynks のイベント一覧に載ります/);
+  }
+
+  // 主催者画面でプライベートを作る
+  const c = await adminPost('/admin/events', { ...EVENT, title: '内輪の練習会', visibility: 'private' });
+  const id = c.headers.get('Location').match(/\/admin\/events\/([a-z0-9]+)/)[1];
+  assert.equal((await DB.prepare('SELECT visibility FROM events WHERE id = ?').bind(id).first()).visibility, 'private');
+  assert.doesNotMatch(await (await req('/')).text(), /内輪の練習会/);
+  const ev = await req(`/e/${id}`);
+  assert.equal(ev.status, 200);
+  assert.match(ev.headers.get('X-Robots-Tag'), /noindex/);
+  const evt = await ev.text();
+  assert.match(evt, /<meta name="robots" content="noindex,nofollow">/);
+  assert.match(evt, /内輪の練習会/);
+  // URL を知っていれば申し込める
+  assert.equal((await post(`/e/${id}/apply`, { name: '内輪 一郎', email: 'naiwa@example.com', phone: '090-1234-5678', level: '初級', note: '', website: '' })).status, 303);
+  // 主催者画面：一覧に印、詳細に公開範囲と共有用URL
+  assert.match(await (await req('/admin', { headers: { Cookie: cookie } })).text(), /<span class="badge">プライベート<\/span><\/div><div class="t">内輪の練習会/);
+  const adm = await (await req(`/admin/events/${id}`, { headers: { Cookie: cookie } })).text();
+  assert.match(adm, /<dt>公開範囲<\/dt><dd>プライベート/);
+  assert.match(adm, /<dt>共有用URL<\/dt>/);
+
+  // パブリックに切り替えると一覧に載る（検索も止めない）
+  assert.equal((await adminPost(`/admin/events/${id}`, { ...EVENT, title: '内輪の練習会', visibility: 'public' })).status, 303);
+  assert.match(await (await req('/')).text(), /内輪の練習会/);
+  const pub = await req(`/e/${id}`);
+  assert.equal(pub.headers.get('X-Robots-Tag'), null);
+  assert.match(await pub.text(), /<meta name="robots" content="index,follow">/);
+});
+
+test('公開範囲：参加者が作るイベントでもプライベートを選べる', async () => {
+  const c = await post('/new', { ...HOST_EVENT, title: '友だちだけの会', host_email: 'friends@example.com', visibility: 'private' });
+  assert.equal(c.status, 303);
+  const token = c.headers.get('Location').match(/\/m\/([a-z0-9]+)/)[1];
+  const { id, visibility } = await DB.prepare('SELECT id, visibility FROM events WHERE host_token = ?').bind(token).first();
+  assert.equal(visibility, 'private');
+  assert.doesNotMatch(await (await req('/')).text(), /友だちだけの会/);
+  assert.equal((await req(`/e/${id}`)).status, 200);
+  const mg = await (await req(`/m/${token}`)).text();
+  assert.match(mg, /<dt>公開範囲<\/dt><dd>プライベート/);
+  assert.match(await (await req(`/m/${token}/edit`)).text(), /<option value="private" selected>プライベート<\/option>/);
+});
