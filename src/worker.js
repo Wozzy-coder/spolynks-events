@@ -77,6 +77,8 @@ function parseEventForm(f) {
     waitlist_enabled: f.get('waitlist_enabled') === '0' ? 0 : 1,
     // 公開範囲：public は一覧に載せる、private は URL を知っている人だけ
     visibility: f.get('visibility') === 'private' ? 'private' : 'public',
+    // 承認制：申込みを主催者が確認し、承認した人だけ参加確定にする
+    approval_required: f.get('approval') === '1' ? 1 : 0,
   };
   // 新しい作成画面：日付＋開始・終了の時刻、場所は1つの欄、キャンセル待ちはスイッチ
   if (f.has('date')) {
@@ -168,7 +170,7 @@ async function saveEventForm(env, ctx, base, e, f, { forceFree = false } = {}) {
         ctx.waitUntil(
           (async () => {
             if (await closeCheckout(env, ctx, base, r)) r = await db.getRegistration(env.DB, r.id);
-            const after = await refundAll(env, r, 'event_cancelled');
+            const after = await releaseOrRefund(env, r, 'event_cancelled');
             await sendMail(env, r.email, 'event_cancelled', fresh, after, '');
           })(),
         );
@@ -180,11 +182,14 @@ async function registrationsCsv(env, e) {
   const regs = await db.listRegistrations(env.DB, e.id);
   const label = { confirmed: '参加確定', waitlisted: 'キャンセル待ち', cancelled: '取り消し' };
   const payLabel = { unpaid: '支払い待ち', paid: '支払い済み', refunded: '返金あり' };
+  const approvalLabel = { pending: '承認待ち', approved: '承認済み', declined: '見送り' };
+  const state = (r) => (r.status === 'confirmed' && r.approval === 'pending' ? '承認待ち' : label[r.status]);
+  const payState = (r) => (!r.pay_state ? '' : r.pay_state === 'unpaid' && r.authorized_until ? '仮押さえ中' : payLabel[r.pay_state]);
   const lines = [
-    ['申込み順', '状態', '名前', 'メール', '電話', '経験', '連絡事項', '申込み日時(UTC)', '支払い', '支払額', '返金額'],
+    ['申込み順', '状態', '名前', 'メール', '電話', '経験', '連絡事項', '申込み日時(UTC)', '承認', '支払い', '支払額', '返金額'],
     ...regs.map((r) => [
-      r.seq, label[r.status], r.name, r.email, r.phone, r.level, r.note, r.created_at,
-      r.pay_state ? payLabel[r.pay_state] : '', r.pay_state && r.pay_state !== 'unpaid' ? r.amount_yen : '', r.refund_yen || '',
+      r.seq, state(r), r.name, r.email, r.phone, r.level, r.note, r.created_at, approvalLabel[r.approval] || '',
+      payState(r), r.pay_state && r.pay_state !== 'unpaid' ? r.amount_yen : '', r.refund_yen || '',
     ]),
   ];
   const csv = '\uFEFF' + lines.map((l) => l.map(csvCell).join(',')).join('\r\n') + '\r\n';
@@ -200,7 +205,7 @@ async function cancelByOrganizer(env, ctx, base, reg) {
   if (await closeCheckout(env, ctx, base, reg)) reg = await db.getRegistration(env.DB, reg.id);
   let after = reg;
   try {
-    after = await refundAll(env, reg, 'organizer');
+    after = await releaseOrRefund(env, reg, 'organizer');
   } catch {
     return { error: '返金の手続きに失敗したため、取り消していません。時間をおいてもう一度お試しください。' };
   }
@@ -212,7 +217,82 @@ async function cancelByOrganizer(env, ctx, base, reg) {
   return {};
 }
 
+/* ---------- 承認制 ---------- */
+
+/** 承認する。カードを仮押さえしている人は、ここで引き落とす。引き落としに失敗したら承認しない */
+async function approveByOrganizer(env, ctx, base, reg) {
+  if (reg.status === 'cancelled' || reg.approval !== 'pending') return {};
+  const e = await db.getEvent(env.DB, reg.event_id);
+  if (reg.status === 'confirmed' && reg.pay_state === 'unpaid') {
+    if (!reg.authorized_until || !reg.stripe_payment_intent) return { error: 'カード情報の入力を待っています。入力が済むと承認できます。' };
+    try {
+      await pay.capture(env, reg.stripe_payment_intent);
+    } catch (err) {
+      console.error('capture failed', { registration: reg.id, error: String(err?.message || err).slice(0, 200) });
+      return { error: 'カードの引き落としに失敗したため、承認していません。時間をおいてもう一度お試しください。続けて失敗する場合は「見送る」を選んでください。' };
+    }
+    await db.approveRegistration(env.DB, reg.id, { captured: true });
+    ctx.waitUntil(pay.getFee(env, reg.stripe_payment_intent).then((fee) => fee && db.setFee(env.DB, reg.id, fee)));
+  } else if (!(await db.approveRegistration(env.DB, reg.id))) return {};
+  const after = await db.getRegistration(env.DB, reg.id);
+  ctx.waitUntil(sendMail(env, after.email, 'approved', e, after, `${base}/r/${after.manage_token}`));
+  return {};
+}
+
+/**
+ * 見送る（承認しない）。カードの仮押さえは外す（請求なし）。by = 'system' は承認の期限切れ。
+ * 仮押さえを外せなかったら見送らない。
+ */
+async function declineByOrganizer(env, ctx, base, reg, by = 'organizer') {
+  if (reg.status === 'cancelled' || reg.approval !== 'pending') return {};
+  const e = await db.getEvent(env.DB, reg.event_id);
+  if (await closeCheckout(env, ctx, base, reg)) reg = await db.getRegistration(env.DB, reg.id);
+  let after = reg;
+  try {
+    after = await releaseOrRefund(env, reg, 'declined');
+  } catch {
+    return { error: 'カードの仮押さえを取り消せなかったため、見送っていません。時間をおいてもう一度お試しください。' };
+  }
+  const { changed, promoted } = await db.cancelRegistration(env.DB, reg, by, { decline: true });
+  if (changed) {
+    if (e.status !== 'cancelled') ctx.waitUntil(sendMail(env, reg.email, 'declined', e, { ...after, cancelled_by: by }, ''));
+    notifyPromoted(env, ctx, base, e, promoted);
+  }
+  return {};
+}
+
+/** 承認をお願いする相手（Spolynks 主催は CONTACT_EMAIL、参加者が作ったイベントは作った人）と、管理画面のリンク */
+function organizerContact(env, base, e) {
+  if (e.created_by === 'host') return { email: e.host_email, name: e.host_name, link: `${base}/m/${e.host_token}` };
+  const email = String(env.CONTACT_EMAIL || '').trim();
+  return { email: EMAIL_RE.test(email) ? email : '', name: '主催者', link: `${base}/admin/events/${e.id}` };
+}
+
+/** 承認待ちの申込みが来たことを主催者に知らせる */
+function notifyApprovalRequest(env, ctx, base, e, reg) {
+  const to = organizerContact(env, base, e);
+  if (!to.email) return;
+  ctx.waitUntil(sendMail(env, to.email, 'approval_request', e, { id: reg.id, name: to.name, applicant: reg }, to.link));
+}
+
 /* ---------- 支払い ---------- */
+
+/**
+ * 主催者の都合で取り消す・見送るとき：カードの仮押さえは外し（請求なし）、支払い済みなら全額を返す。
+ * 後の申込みを返す（仮押さえを外したら released: true）。失敗したら例外
+ */
+async function releaseOrRefund(env, reg, reason) {
+  if (reg.pay_state === 'unpaid' && reg.authorized_until && reg.stripe_payment_intent) {
+    try {
+      await pay.releaseHold(env, reg.stripe_payment_intent);
+    } catch (err) {
+      console.error('release failed', { registration: reg.id, error: String(err?.message || err).slice(0, 200) });
+      throw err;
+    }
+    return { ...reg, released: true };
+  }
+  return refundAll(env, reg, reason);
+}
 
 /** 支払い済みの残りを全額返す（主催者の都合のとき）。返金後の申込みを返す。失敗したら例外 */
 async function refundAll(env, reg, reason) {
@@ -236,7 +316,7 @@ async function refundAll(env, reg, reason) {
 async function startCheckout(env, ctx, base, e, reg) {
   if (reg.stripe_session_id) {
     const old = await pay.expireSession(env, reg.stripe_session_id);
-    if (['paid', 'no_payment_required'].includes(old?.payment_status)) {
+    if (sessionDone(old)) {
       await finishPaid(env, ctx, base, old);
       return null;
     }
@@ -247,16 +327,45 @@ async function startCheckout(env, ctx, base, e, reg) {
   return session.url;
 }
 
+/** 支払い画面で払い終えたか（承認制の仮押さえは payment_status が unpaid のまま status が complete になる） */
+const sessionDone = (s) => !!s && (['paid', 'no_payment_required'].includes(s.payment_status) || s.status === 'complete');
+
 /**
  * 支払いが済んだ Checkout Session を記録する（Webhook と、支払い後に戻ってきたページの両方から呼ぶ。何度呼んでもよい）。
- * 期限切れなどで取り消した後に払われていたら、全額を返す。
+ * 承認制で仮押さえしただけなら、承認待ちにして主催者に知らせる。
+ * 期限切れなどで取り消した後に払われていたら、全額を返す（仮押さえなら外す）。
  */
 async function finishPaid(env, ctx, base, session) {
-  if (!['paid', 'no_payment_required'].includes(session?.payment_status)) return;
+  if (!sessionDone(session)) return;
   const regId = session.metadata?.registration_id || session.client_reference_id;
   if (!regId) return;
   const amount = Number(session.amount_total) || 0;
   const pi = typeof session.payment_intent === 'string' ? session.payment_intent : session.payment_intent?.id || null;
+  if (!['paid', 'no_payment_required'].includes(session.payment_status)) {
+    // 仮押さえ（manual capture）。Session からは分からないので PaymentIntent で確かめる
+    if (!pi) return;
+    const intent = await pay.getIntent(env, pi);
+    if (intent.status !== 'requires_capture') return;
+    const reg = await db.getRegistration(env.DB, regId);
+    if (!reg || reg.pay_state !== 'unpaid' || reg.authorized_until) return;
+    const e = await db.getEvent(env.DB, reg.event_id);
+    if (reg.status === 'cancelled') {
+      // 取り消した後に仮押さえされた：外す（請求なし）
+      await pay.releaseHold(env, pi).catch(() => {});
+      return;
+    }
+    if (reg.approval === 'pending') {
+      const until = pay.approvalDeadline(e, intent.captureBefore);
+      if (await db.markAuthorized(env.DB, regId, { sessionId: session.id, paymentIntent: pi, amount, until })) {
+        const fresh = await db.getRegistration(env.DB, regId);
+        ctx.waitUntil(sendMail(env, fresh.email, 'pending', e, fresh, `${base}/r/${fresh.manage_token}`));
+        notifyApprovalRequest(env, ctx, base, e, fresh);
+      }
+      return;
+    }
+    // その間に承認済み（または承認制をやめた）：すぐ引き落として、支払い済みにする
+    await pay.capture(env, pi);
+  }
   if (await db.markPaid(env.DB, regId, { sessionId: session.id, paymentIntent: pi, amount })) {
     const reg = await db.getRegistration(env.DB, regId);
     const e = await db.getEvent(env.DB, reg.event_id);
@@ -277,9 +386,9 @@ async function finishPaid(env, ctx, base, session) {
 
 /** 開いている支払い画面を閉じる。その間に払われていたら記録して true を返す */
 async function closeCheckout(env, ctx, base, reg) {
-  if (reg.pay_state !== 'unpaid' || !reg.stripe_session_id) return false;
+  if (reg.pay_state !== 'unpaid' || reg.authorized_until || !reg.stripe_session_id) return false;
   const old = await pay.expireSession(env, reg.stripe_session_id);
-  if (!['paid', 'no_payment_required'].includes(old?.payment_status)) return false;
+  if (!sessionDone(old)) return false;
   await finishPaid(env, ctx, base, old);
   return true;
 }
@@ -287,6 +396,8 @@ async function closeCheckout(env, ctx, base, reg) {
 /** 支払い期限を過ぎた申込みを取り消して、次の人に回す */
 async function sweepHolds(env, ctx, base, eventId = null) {
   if (!pay.stripeOn(env)) return;
+  // 承認の期限（カードの仮押さえの期限か開始時刻）までに承認されなかった申込みは見送る
+  for (const reg of await db.listExpiredApprovals(env.DB, eventId)) await declineByOrganizer(env, ctx, base, reg, 'system');
   for (const reg of await db.listExpiredHolds(env.DB, eventId)) {
     const { changed, promoted } = await db.cancelRegistration(env.DB, reg, 'system');
     if (!changed) continue;
@@ -324,8 +435,18 @@ async function waitlistPosition(env, reg) {
 }
 
 function notifyPromoted(env, ctx, base, event, promoted) {
-  for (const r of promoted) ctx.waitUntil(sendMail(env, r.email, r.pay_state === 'unpaid' ? 'promoted_pay' : 'promoted', event, r, `${base}/r/${r.manage_token}`));
+  for (const r of promoted) {
+    const kind = r.pay_state === 'unpaid' ? 'promoted_pay' : r.approval === 'pending' ? 'promoted_pending' : 'promoted';
+    ctx.waitUntil(sendMail(env, r.email, kind, event, r, `${base}/r/${r.manage_token}`));
+  }
 }
+
+/** 参加者一覧のボタン（取消・承認・見送る） */
+const regAction = (env, ctx, base, reg, action) =>
+  action === 'approve' ? approveByOrganizer(env, ctx, base, reg) : action === 'decline' ? declineByOrganizer(env, ctx, base, reg) : cancelByOrganizer(env, ctx, base, reg);
+const ACTION_FLASH = { cancel: 'cancelled', approve: 'approved', decline: 'declined' };
+const ACTION_FAILED = { cancel: '取り消せませんでした', approve: '承認できませんでした', decline: '見送れませんでした' };
+const FLASH = { saved: '保存しました。', cancelled: '申込みを取り消しました。', approved: '承認しました。', declined: '見送りました。' };
 
 /* ---------- ルーティング ---------- */
 
@@ -414,7 +535,7 @@ async function route(request, env, ctx) {
     let manage = null;
     if (await isAdmin(request, env)) manage = { href: `/admin/events/${e.id}`, label: '主催者画面で開く', text: '主催者としてログインしています。' };
     else if (e.host_token && hostTokens(request).includes(e.host_token)) manage = { href: `/m/${e.host_token}`, label: '管理画面を開く', text: 'あなたが作ったイベントです。' };
-    // プライベートは一覧に出さず、検索にも載せない（URL を知っている人だけが開ける）
+    // 限定公開は一覧に出さず、検索にも載せない（URL を知っている人だけが開ける）
     return html(v.eventPage(e, { now: nowJst(), origin: base, manage }), 200, e.visibility === 'private' ? { 'X-Robots-Tag': 'noindex, nofollow' } : {});
   }
 
@@ -456,7 +577,8 @@ async function route(request, env, ctx) {
       }
       return redirect(`/r/${reg.manage_token}?done=apply&mail=${mail === 'sent' ? 1 : 0}`);
     }
-    const mail = await sendMail(env, reg.email, reg.status, e, reg, link);
+    const mail = await sendMail(env, reg.email, reg.status === 'confirmed' && reg.approval === 'pending' ? 'pending' : reg.status, e, reg, link);
+    if (reg.approval === 'pending') notifyApprovalRequest(env, ctx, base, e, reg);
     return redirect(`/r/${reg.manage_token}?done=apply&mail=${mail === 'sent' ? 1 : 0}`);
   }
 
@@ -467,7 +589,7 @@ async function route(request, env, ctx) {
     await sweepHolds(env, ctx, base, reg.event_id);
     const fresh = await db.getRegistration(env.DB, reg.id);
     const e = await db.getEvent(env.DB, reg.event_id);
-    if (fresh.status !== 'confirmed' || fresh.pay_state !== 'unpaid' || e.status === 'cancelled' || e.starts_at <= nowJst() || !pay.stripeOn(env))
+    if (fresh.status !== 'confirmed' || fresh.pay_state !== 'unpaid' || fresh.authorized_until || e.status === 'cancelled' || e.starts_at <= nowJst() || !pay.stripeOn(env))
       return redirect(`/r/${reg.manage_token}`);
     try {
       const to = await startCheckout(env, ctx, base, e, fresh);
@@ -516,10 +638,17 @@ async function route(request, env, ctx) {
     }
     const refundYen = pay.refundAmount(paid, fee, rate);
     const refundInfo = paid ? { paid, fee, rate, amount: refundYen } : null;
+    const held = reg.pay_state === 'unpaid' && !!reg.authorized_until; // 承認待ちでカードを仮押さえ中（外せば請求なし）
     if (why) return html(v.cancelConfirmPage(reg, withPay(env, e), { error: why }), method === 'POST' ? 409 : 200, H);
     if (method === 'GET') return html(v.cancelConfirmPage(reg, withPay(env, e), { refund: refundInfo }), 200, H);
     let after = reg;
-    if (refundYen > 0 && reg.stripe_payment_intent) {
+    if (held) {
+      try {
+        after = await releaseOrRefund(env, reg, 'participant');
+      } catch {
+        return html(v.cancelConfirmPage(reg, withPay(env, e), { error: 'カードの仮押さえを取り消せなかったため、取り消していません。時間をおいてもう一度お試しください。' }), 502, H);
+      }
+    } else if (refundYen > 0 && reg.stripe_payment_intent) {
       try {
         await pay.refund(env, reg, refundYen, 'participant');
       } catch (err) {
@@ -545,7 +674,7 @@ async function route(request, env, ctx) {
     // Stripe の支払い画面から戻ってきた：Webhook より先に着くことがあるので、ここでも確かめて記録する
     const sid = url.searchParams.get('session_id');
     let justPaid = false;
-    if (sid && pay.stripeOn(env) && reg.pay_state === 'unpaid' && sid === reg.stripe_session_id) {
+    if (sid && pay.stripeOn(env) && reg.pay_state === 'unpaid' && !reg.authorized_until && sid === reg.stripe_session_id) {
       try {
         await finishPaid(env, ctx, base, await pay.getSession(env, sid));
       } catch (err) {
@@ -553,7 +682,7 @@ async function route(request, env, ctx) {
       }
       reg = await db.getRegistration(env.DB, reg.id);
     }
-    if (url.searchParams.get('paid') === '1' && reg.pay_state === 'paid') justPaid = true;
+    if (url.searchParams.get('paid') === '1' && (reg.pay_state === 'paid' || reg.authorized_until)) justPaid = true;
     const e = withPay(env, await db.getEvent(env.DB, reg.event_id));
     const done = url.searchParams.get('done');
     return html(
@@ -599,7 +728,7 @@ async function route(request, env, ctx) {
     }
   }
 
-  if ((m = path.match(/^\/m\/([a-z0-9]{20,40})(\/edit|\/delete|\/registrations\.csv|\/registrations\/([a-z0-9]{8,20})\/cancel)?$/))) {
+  if ((m = path.match(/^\/m\/([a-z0-9]{20,40})(\/edit|\/delete|\/registrations\.csv|\/registrations\/([a-z0-9]{8,20})\/(cancel|approve|decline))?$/))) {
     const token = m[1];
     const sub = m[2] || '';
     const e = await db.getEventByHostToken(env.DB, token);
@@ -613,7 +742,7 @@ async function route(request, env, ctx) {
           ? url.searchParams.get('mail') === '1'
             ? 'イベントを作りました。管理用のリンクをメールで送りました。'
             : 'イベントを作りました。このページの URL が管理用のリンクです。ブックマークしておいてください。'
-          : { saved: '保存しました。', cancelled: '申込みを取り消しました。' }[key] || '';
+          : FLASH[key] || '';
       return html(v.adminEventPage(e, await db.listRegistrations(env.DB, e.id), { origin: base, flash, host: { token }, now: nowJst() }), 200, {
         ...H,
         'Set-Cookie': rememberHost(request, token, secure),
@@ -634,9 +763,9 @@ async function route(request, env, ctx) {
     if (m[3] && method === 'POST') {
       const reg = await env.DB.prepare('SELECT * FROM registrations WHERE id = ? AND event_id = ?').bind(m[3], e.id).first();
       if (!reg) return notFound();
-      const c = await cancelByOrganizer(env, ctx, base, reg);
-      if (c.error) return page(v.messagePage('取り消せませんでした', c.error, 502));
-      return redirect(`/m/${token}?flash=cancelled`);
+      const c = await regAction(env, ctx, base, reg, m[4]);
+      if (c.error) return page(v.messagePage(ACTION_FAILED[m[4]], c.error, 502));
+      return redirect(`/m/${token}?flash=${ACTION_FLASH[m[4]]}`);
     }
     return notFound();
   }
@@ -681,7 +810,7 @@ async function route(request, env, ctx) {
       const e = await db.getEvent(env.DB, m[1]);
       if (!e) return notFound();
       if (method === 'GET') {
-        const flash = { created: 'イベントを作りました。', saved: '保存しました。', cancelled: '申込みを取り消しました。' }[url.searchParams.get('flash')] || '';
+        const flash = { created: 'イベントを作りました。', ...FLASH }[url.searchParams.get('flash')] || '';
         return html(v.adminEventPage(e, await db.listRegistrations(env.DB, e.id), { origin: base, flash, now: nowJst() }), 200, H);
       }
       if (method === 'POST') {
@@ -705,12 +834,12 @@ async function route(request, env, ctx) {
       const e = await db.getEvent(env.DB, m[1]);
       return e ? registrationsCsv(env, e) : notFound();
     }
-    if ((m = path.match(/^\/admin\/registrations\/([a-z0-9]{8,20})\/cancel$/)) && method === 'POST') {
+    if ((m = path.match(/^\/admin\/registrations\/([a-z0-9]{8,20})\/(cancel|approve|decline)$/)) && method === 'POST') {
       const reg = await env.DB.prepare('SELECT * FROM registrations WHERE id = ?').bind(m[1]).first();
       if (!reg) return notFound();
-      const c = await cancelByOrganizer(env, ctx, base, reg);
-      if (c.error) return page(v.messagePage('取り消せませんでした', c.error, 502));
-      return redirect(`/admin/events/${reg.event_id}?flash=cancelled`);
+      const c = await regAction(env, ctx, base, reg, m[2]);
+      if (c.error) return page(v.messagePage(ACTION_FAILED[m[2]], c.error, 502));
+      return redirect(`/admin/events/${reg.event_id}?flash=${ACTION_FLASH[m[2]]}`);
     }
     return notFound();
   }

@@ -20,6 +20,14 @@ Cloudflare Workers と D1 だけで動きます（画面はサーバーで組み
 - イベントの作成・編集（日時、会場、対象レベル、定員、参加費、締切、内容、状態：下書き／受付中／受付終了／中止、満員時のキャンセル待ちの有無）
 - 参加者一覧、主催者側での取り消し、CSV 出力（Excel で開ける）
 - 定員を増やすとキャンセル待ちを自動で繰り上げ
+- 公開範囲：**公開**（Spolynks の一覧に載る）／**限定公開**（URL を知っている人だけが開ける。検索にも載せない）
+
+**承認制**（作成画面の「定員」の下のスイッチ。主催者画面・参加者が作るイベントの両方で選べる）
+- 申込みは「承認待ち」になり、席は取っておく。主催者（参加者が作ったイベントは作った人）に「承認待ちの申込みがあります」のメールを送る（Spolynks 主催は `CONTACT_EMAIL` 宛て）
+- 参加者一覧の「承認」で参加確定、「見送る」で取り消し（席はキャンセル待ちに回る）。どちらも本人にメール
+- 有料のときは、申込みのときにカードを**仮押さえ**するだけ（Stripe の manual capture）。承認したときに引き落とし、見送り・本人の取り消しでは仮押さえを外す（請求も手数料もなし）
+- 仮押さえには期限がある（Stripe が教える期限。日本の円のカードは最長30日、ほかは7日ほど）。その3時間前か開始時刻の早いほうまでに承認しなければ、自動で見送る（5分ごとの Cron と、ページを開いたとき）
+- キャンセル待ちの人も前もって承認・見送りできる。承認済みの人は、繰り上がったら普通に支払って参加確定
 
 **守っていること**
 - 同時に申し込まれても定員を超えない（数えて決めるのを1つの SQL で行う）
@@ -68,7 +76,7 @@ npm test                               # miniflare と D1 でのテスト
 
 設定：
 1. Stripe の「シークレットキー」（試すときはテスト用の `sk_test_…`）を、Cloudflare の Worker（spolynks-events）→ 設定 → 変数とシークレットに `STRIPE_SECRET_KEY`（種類：シークレット）として入れる
-2. Stripe の Webhook に `https://events.spolynks.com/stripe/webhook` を足し、イベント `checkout.session.completed` と `checkout.session.async_payment_succeeded` を選ぶ。表示される署名シークレット（`whsec_…`）を `STRIPE_WEBHOOK_SECRET` として入れる
+2. Stripe の Webhook に `https://events.spolynks.com/stripe/webhook` を足し、イベント `checkout.session.completed` と `checkout.session.async_payment_succeeded` を選ぶ（承認制の仮押さえも `checkout.session.completed` で届く）。表示される署名シークレット（`whsec_…`）を `STRIPE_WEBHOOK_SECRET` として入れる
 3. 本番の鍵に切り替えるときは、本番モードで Webhook を作り直し、2つの秘密を本番の値に差し替える
 
 **特定商取引法に基づく表記**（`/tokushoho`、全ページの下からリンク）：問い合わせ先のメールアドレスは変数 `CONTACT_EMAIL` をダッシュボードで設定する（入れるまでは「準備中」）。法人の登記が済んだら、`src/views.js` の販売事業者を正式な名前に変える。

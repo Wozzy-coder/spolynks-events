@@ -12,7 +12,7 @@ const WHSEC = 'whsec_test_secret';
 let mf, DB, cookie;
 
 /* ---------- 偽の Stripe ---------- */
-const stripe = { sessions: new Map(), created: [], refunds: [], expired: [], n: 0 };
+const stripe = { sessions: new Map(), intents: new Map(), created: [], refunds: [], expired: [], captured: [], released: [], n: 0 };
 async function fakeStripe(request) {
   const url = new URL(request.url);
   if (url.hostname !== 'api.stripe.com') return new Response('blocked', { status: 599 });
@@ -38,7 +38,7 @@ async function fakeStripe(request) {
   }
   if ((m = url.pathname.match(/^\/v1\/checkout\/sessions\/([^/]+)\/expire$/))) {
     const s = stripe.sessions.get(m[1]);
-    if (!s || s.payment_status === 'paid') return json({ error: { code: 'checkout_session_complete' } }, 400);
+    if (!s || s.payment_status === 'paid' || s.status === 'complete') return json({ error: { code: 'checkout_session_complete' } }, 400);
     stripe.expired.push(m[1]);
     return json({ ...s, status: 'expired' });
   }
@@ -46,17 +46,35 @@ async function fakeStripe(request) {
     const s = stripe.sessions.get(m[1]);
     return s ? json(s) : json({ error: { code: 'resource_missing' } }, 404);
   }
+  if ((m = url.pathname.match(/^\/v1\/payment_intents\/([^/]+)\/(capture|cancel)$/)) && request.method === 'POST') {
+    const pi = stripe.intents.get(m[1]);
+    if (!pi || pi.status !== 'requires_capture') return json({ error: { code: 'payment_intent_unexpected_state' } }, 400);
+    pi.status = m[2] === 'capture' ? 'succeeded' : 'canceled';
+    (m[2] === 'capture' ? stripe.captured : stripe.released).push(m[1]);
+    return json({ id: m[1], status: pi.status });
+  }
   if ((m = url.pathname.match(/^\/v1\/payment_intents\/([^/]+)$/))) {
     const s = [...stripe.sessions.values()].find((x) => x.payment_intent === m[1]);
     if (!s) return json({ error: { code: 'resource_missing' } }, 404);
-    assert.equal(url.searchParams.get('expand[]'), 'latest_charge.balance_transaction');
-    return json({ id: m[1], latest_charge: { balance_transaction: { fee: Math.round(s.amount_total * 0.036) } } });
+    const pi = stripe.intents.get(m[1]) || { status: 'succeeded' };
+    const expand = url.searchParams.get('expand[]');
+    if (expand === 'latest_charge')
+      return json({ id: m[1], status: pi.status, amount: s.amount_total, latest_charge: { payment_method_details: { card: { capture_before: pi.capture_before } } } });
+    assert.equal(expand, 'latest_charge.balance_transaction');
+    return json({ id: m[1], status: pi.status, latest_charge: { balance_transaction: { fee: Math.round(s.amount_total * 0.036) } } });
   }
   if (url.pathname === '/v1/refunds' && request.method === 'POST') {
     stripe.refunds.push({ ...Object.fromEntries(params), key: request.headers.get('Idempotency-Key') });
     return json({ id: `re_${stripe.refunds.length}`, status: 'succeeded' });
   }
   return json({ error: { code: 'not_mocked' } }, 404);
+}
+/** 偽の Stripe で「カードを仮押さえした」ことにする（承認制。payment_status は unpaid のまま） */
+function authorizeOnStripe(sessionId, captureBefore = Math.floor(Date.now() / 1000) + 7 * 86400) {
+  const s = stripe.sessions.get(sessionId);
+  Object.assign(s, { status: 'complete', payment_status: 'unpaid', payment_intent: `pi_${sessionId}` });
+  stripe.intents.set(s.payment_intent, { status: 'requires_capture', capture_before: captureBefore });
+  return s;
 }
 /** 偽の Stripe で「支払いが済んだ」ことにする */
 function payOnStripe(sessionId, amount) {
@@ -314,4 +332,168 @@ test('キャンセル規定の境目（日本時間）', async () => {
   assert.equal(refundAmount(3000, 108, 50), 1446);
   assert.equal(refundAmount(3000, 108, 0), 0);
   assert.equal(refundAmount(0, 0, 100), 0);
+});
+
+/* ---------- 承認制 ---------- */
+
+const regs = (eventId) => DB.prepare('SELECT * FROM registrations WHERE event_id = ? ORDER BY seq').bind(eventId).all().then((r) => r.results);
+
+test('作成画面：承認制のスイッチは定員の下（主催者・参加者の両方）', async () => {
+  for (const html of [
+    await (await req('/admin/events/new', { headers: { Cookie: cookie } })).text(),
+    await (await req('/new')).text(),
+  ]) {
+    assert.match(html, /<span class="k">定員<\/span>[^\n]*\n<label class="opt">[^\n]*<span class="k">承認制<small>[^<]*<\/small><\/span><span class="sw"><input type="checkbox" name="approval" value="1"><span><\/span><\/span><\/label>/);
+  }
+});
+
+test('承認制（無料）：申し込むと承認待ち。承認で参加確定、見送ると取り消し', async () => {
+  const ev = await createEvent({ fee_yen: '0', capacity: '3', approval: '1' });
+  assert.equal((await DB.prepare('SELECT approval_required FROM events WHERE id = ?').bind(ev).first()).approval_required, 1);
+  assert.match(await (await req(`/e/${ev}`)).text(), /<dt>参加方法<\/dt><dd>承認制/);
+  assert.match(await (await req(`/e/${ev}/apply`)).text(), /このイベントは承認制です/);
+  assert.equal((await apply(ev, '承認 一郎', 'ap1@example.com')).status, 303);
+  assert.equal((await apply(ev, '承認 二郎', 'ap2@example.com')).status, 303);
+  const [a, b] = await regs(ev);
+  assert.deepEqual([a.status, a.approval, a.pay_state], ['confirmed', 'pending', null]);
+  assert.match(await (await req(`/r/${a.manage_token}?done=apply`)).text(), /お申込みを受け付けました。主催者が承認すると参加確定です[\s\S]*<span class="badge warn">承認待ち<\/span>/);
+  assert.match(await (await req(`/e/${ev}`)).text(), /参加確定 0名・承認待ち 2名/);
+
+  const adm = await (await req(`/admin/events/${ev}`, { headers: { Cookie: cookie } })).text();
+  assert.match(adm, /承認待ち 2名/);
+  assert.match(adm, new RegExp(`action="/admin/registrations/${a.id}/approve"`));
+  assert.match(adm, new RegExp(`action="/admin/registrations/${a.id}/decline"`));
+  assert.doesNotMatch(adm, new RegExp(`/admin/registrations/${a.id}/cancel`));
+
+  const ok = await adminPost(`/admin/registrations/${a.id}/approve`, {});
+  assert.equal(ok.headers.get('Location'), `/admin/events/${ev}?flash=approved`);
+  assert.equal((await regByEmail('ap1@example.com')).approval, 'approved');
+  assert.match(await (await req(`/r/${a.manage_token}`)).text(), /<span class="badge ok">参加確定<\/span>/);
+
+  const no = await adminPost(`/admin/registrations/${b.id}/decline`, {});
+  assert.equal(no.headers.get('Location'), `/admin/events/${ev}?flash=declined`);
+  const b2 = await regByEmail('ap2@example.com');
+  assert.deepEqual([b2.status, b2.approval, b2.cancelled_by], ['cancelled', 'declined', 'organizer']);
+  assert.match(await (await req(`/r/${b.manage_token}`)).text(), /今回はご参加いただけないことになりました[\s\S]*<span class="badge ng">見送り<\/span>/);
+  // 承認していない人を外から承認できない（ログインなし）
+  assert.equal((await post(`/admin/registrations/${b.id}/approve`, {})).status, 303);
+  assert.equal((await regByEmail('ap2@example.com')).approval, 'declined');
+});
+
+test('承認制（有料）：カードを仮押さえして承認待ち。承認したときに引き落とす', async () => {
+  const ev = await createEvent({ approval: '1' }); // 3,000円・定員1
+  assert.match(await (await req(`/e/${ev}/apply`)).text(), /カード情報の入力へ進む/);
+  const a = await apply(ev, '仮押 一郎', 'hold1@example.com');
+  assert.match(a.headers.get('Location'), /^https:\/\/checkout\.stripe\.com\//);
+  assert.equal(stripe.created.at(-1)['payment_intent_data[capture_method]'], 'manual');
+  let ra = await regByEmail('hold1@example.com');
+  // カード入力の前は承認できない（見送るだけ）
+  let adm = await (await req(`/admin/events/${ev}`, { headers: { Cookie: cookie } })).text();
+  assert.match(adm, /カード入力待ち/);
+  assert.doesNotMatch(adm, new RegExp(`/admin/registrations/${ra.id}/approve`));
+  assert.match(await (await adminPost(`/admin/registrations/${ra.id}/approve`, {})).text(), /カード情報の入力を待っています/);
+
+  const capBefore = Math.floor(Date.now() / 1000) + 7 * 86400;
+  const s = authorizeOnStripe(ra.stripe_session_id, capBefore);
+  assert.equal((await webhook({ type: 'checkout.session.completed', data: { object: s } })).status, 200);
+  ra = await regByEmail('hold1@example.com');
+  assert.deepEqual([ra.status, ra.pay_state, ra.approval, ra.hold_until, ra.stripe_payment_intent], ['confirmed', 'unpaid', 'pending', null, s.payment_intent]);
+  assert.equal(Date.parse(ra.authorized_until), (capBefore - 3 * 3600) * 1000, '仮押さえの期限の3時間前まで承認を待つ');
+  assert.equal((await webhook({ type: 'checkout.session.completed', data: { object: s } })).status, 200, '2回来ても大丈夫');
+  const rp = await (await req(`/r/${ra.manage_token}?paid=1&session_id=${s.id}`)).text();
+  assert.match(rp, /カードの仮押さえが済み、お申込みを受け付けました/);
+  assert.match(rp, /<span class="badge warn">承認待ち<\/span>/);
+  assert.doesNotMatch(rp, /\/pay"/);
+  adm = await (await req(`/admin/events/${ev}`, { headers: { Cookie: cookie } })).text();
+  assert.match(adm, /仮押さえ 3,000円/);
+  assert.match(adm, new RegExp(`/admin/registrations/${ra.id}/approve`));
+  assert.match(await (await req(`/admin/events/${ev}/registrations.csv`, { headers: { Cookie: cookie } })).text(), /承認待ち,仮押さえ中/);
+
+  // 満員：次の人はキャンセル待ち（支払いなし）
+  assert.match((await apply(ev, '仮押 二郎', 'hold2@example.com')).headers.get('Location'), /^\/r\//);
+
+  const ok = await adminPost(`/admin/registrations/${ra.id}/approve`, {});
+  assert.equal(ok.status, 303);
+  assert.deepEqual(stripe.captured, [s.payment_intent]);
+  const done = await regByEmail('hold1@example.com');
+  assert.deepEqual([done.status, done.pay_state, done.approval, done.authorized_until, done.amount_yen], ['confirmed', 'paid', 'approved', null, 3000]);
+  assert.match(await (await req(`/r/${ra.manage_token}`)).text(), /<span class="badge ok">参加確定<\/span>[\s\S]*お支払い済み/);
+  assert.equal((await DB.prepare('SELECT fee_yen FROM registrations WHERE id = ?').bind(ra.id).first()).fee_yen, 108);
+});
+
+test('承認制（有料）：見送り・本人の取り消し・承認の期限切れでは仮押さえを外す（請求なし）', async () => {
+  const ev = await createEvent({ approval: '1', capacity: '3' });
+  const held = async (name, email) => {
+    await apply(ev, name, email);
+    const r = await regByEmail(email);
+    await webhook({ type: 'checkout.session.completed', data: { object: authorizeOnStripe(r.stripe_session_id) } });
+    return regByEmail(email);
+  };
+  const refundsBefore = stripe.refunds.length;
+  // 見送る
+  const a = await held('見送 一郎', 'dec1@example.com');
+  await adminPost(`/admin/registrations/${a.id}/decline`, {});
+  assert.ok(stripe.released.includes(a.stripe_payment_intent));
+  assert.deepEqual(Object.values(await DB.prepare('SELECT status, approval, authorized_until FROM registrations WHERE id = ?').bind(a.id).first()), ['cancelled', 'declined', null]);
+  // 本人が取り消す
+  const b = await held('取消 二郎', 'dec2@example.com');
+  assert.match(await (await req(`/r/${b.manage_token}/cancel`)).text(), /カードの仮押さえを取り消します。請求はありません/);
+  assert.equal((await post(`/r/${b.manage_token}/cancel`, {})).status, 303);
+  assert.ok(stripe.released.includes(b.stripe_payment_intent));
+  assert.deepEqual(Object.values(await DB.prepare('SELECT status, cancelled_by FROM registrations WHERE id = ?').bind(b.id).first()), ['cancelled', 'participant']);
+  // 承認の期限切れ
+  const c = await held('期限 三郎', 'dec3@example.com');
+  await DB.prepare(`UPDATE registrations SET authorized_until = '2000-01-01T00:00:00.000Z' WHERE id = ?`).bind(c.id).run();
+  await req(`/e/${ev}`);
+  assert.ok(stripe.released.includes(c.stripe_payment_intent));
+  assert.deepEqual(Object.values(await DB.prepare('SELECT status, approval, cancelled_by FROM registrations WHERE id = ?').bind(c.id).first()), ['cancelled', 'declined', 'system']);
+  assert.match(await (await req(`/admin/events/${ev}`, { headers: { Cookie: cookie } })).text(), /承認期限切れ/);
+  assert.equal(stripe.refunds.length, refundsBefore, '返金ではなく仮押さえを外すだけ');
+  assert.equal(stripe.captured.filter((p) => [a, b, c].some((r) => r.stripe_payment_intent === p)).length, 0);
+});
+
+test('承認制の期限は、仮押さえの期限か開始時刻の早いほう', async () => {
+  const { approvalDeadline } = await import('../src/stripe.js');
+  const now = Date.parse('2027-01-01T00:00:00Z');
+  const e = { starts_at: '2027-01-03T10:00' }; // 日本時間 → 2027-01-03T01:00Z
+  assert.equal(approvalDeadline(e, now / 1000 + 7 * 86400, now), '2027-01-03T01:00:00.000Z');
+  assert.equal(approvalDeadline({ starts_at: '2027-02-01T10:00' }, now / 1000 + 7 * 86400, now), '2027-01-07T21:00:00.000Z');
+  assert.equal(approvalDeadline({ starts_at: '2027-02-01T10:00' }, null, now), '2027-01-07T00:00:00.000Z', 'わからなければ6日');
+});
+
+test('参加者が作るイベントでも承認制を選べる（管理用リンクから承認）', async () => {
+  const r = await post('/new', {
+    title: '仲間うちの会', date: '2099-02-01', start_time: '10:00', end_time: '12:00', location: 'どこかのコート',
+    capacity: '4', status: 'open', waitlist_present: '1', waitlist: '1', approval: '1', host_name: '幹事', host_email: 'host-ap@example.com', website: '',
+  });
+  assert.equal(r.status, 303);
+  const token = r.headers.get('Location').match(/^\/m\/([a-z0-9]+)/)[1];
+  const ev = (await DB.prepare('SELECT id, approval_required FROM events WHERE host_token = ?').bind(token).first());
+  assert.equal(ev.approval_required, 1);
+  await apply(ev.id, '参加 花子', 'host-ap1@example.com');
+  const reg = await regByEmail('host-ap1@example.com');
+  assert.equal(reg.approval, 'pending');
+  const mg = await (await req(`/m/${token}`)).text();
+  assert.match(mg, new RegExp(`action="/m/${token}/registrations/${reg.id}/approve"`));
+  assert.equal((await post(`/m/${token}/registrations/${reg.id}/approve`, {})).headers.get('Location'), `/m/${token}?flash=approved`);
+  assert.equal((await regByEmail('host-ap1@example.com')).approval, 'approved');
+  assert.match(await (await req(`/m/${token}/edit`)).text(), /name="approval" value="1" checked/);
+});
+
+test('承認制のメール：主催者への知らせと、見送り・期限切れの文面', async () => {
+  const { buildMail } = await import('../src/mail.js');
+  const e = { id: 'x', title: '会', starts_at: '2099-01-17T13:00', ends_at: null, venue_name: 'コート', fee_yen: 3000, approval_required: 1 };
+  const applicant = { name: '申込 太郎', note: 'よろしく', status: 'confirmed', authorized_until: '2099-01-10T00:00:00.000Z' };
+  const m = buildMail('approval_request', e, { id: 'r', name: '主催者', applicant }, 'https://x/admin/events/x');
+  assert.match(m.subject, /承認待ちの申込みがあります：会/);
+  assert.match(m.text, /申込者：申込 太郎/);
+  assert.match(m.text, /1月10日\(土\) 09:00 までに承認しないと、自動で見送り/);
+  assert.match(m.html, /イベントを管理する/);
+  assert.doesNotMatch(m.html, /キャンセルする/);
+  const d = buildMail('declined', e, { name: 'A', pay_state: 'unpaid', amount_yen: 3000, released: true, cancelled_by: 'system' }, '');
+  assert.match(d.text, /期限までに主催者の承認が得られなかった/);
+  assert.match(d.text, /カードの仮押さえは取り消しました。請求はありません。/);
+  const p = buildMail('awaiting', e, { name: 'A', pay_state: 'unpaid', amount_yen: 3000, approval: 'pending' }, 'https://x/r/t');
+  assert.match(p.subject, /カード情報の入力をお待ちしています/);
+  assert.match(p.html, />カード情報の入力へ進む</);
 });

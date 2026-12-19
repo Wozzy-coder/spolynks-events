@@ -1,6 +1,9 @@
 // 画面（サーバーで HTML を組み立てる。JS なしで動く）
 import { policyLines } from './stripe.js';
-import { esc, fmtRange, fmtDateTime, yen } from './util.js';
+import { esc, fmtRange, fmtDateTime, yen, nowJst } from './util.js';
+
+/** UTC の ISO 時刻 → 日本時間 'YYYY-MM-DDTHH:MM' */
+const nowJstOf = (iso) => nowJst(Date.parse(iso));
 
 /** 決済は準備中（あとで Stripe Connect をつなぐ） */
 export const PAY_NOTE = 'お支払い方法は準備中です。決まりしだいお知らせします。';
@@ -10,10 +13,21 @@ export const PAY_ONLINE_NOTE = 'お申込みのあと、カードでお支払い
 export function payNote(e, reg = null) {
   if (reg?.pay_state === 'paid') return 'お支払い済み';
   if (reg?.pay_state === 'refunded') return `お支払い ${yen(reg.amount_yen)}・返金 ${yen(reg.refund_yen)}`;
-  if (reg?.pay_state === 'unpaid') return reg.status === 'waitlisted' ? '繰り上がったら、カードでお支払いいただきます' : 'お支払い待ち';
+  if (reg?.pay_state === 'unpaid' && reg.authorized_until) return 'カードで仮押さえ中（承認されたときに引き落とし）';
+  if (reg?.pay_state === 'unpaid') {
+    if (reg.status === 'waitlisted') return '繰り上がったら、カードでお支払いいただきます';
+    return reg.approval === 'pending' ? 'カード情報の入力待ち' : 'お支払い待ち';
+  }
   if (reg && !reg.pay_state && e.pay_online) return 'お支払いは不要です。';
+  if (e.pay_online && e.approval_required) return APPROVAL_PAY_NOTE;
   return e.pay_online ? PAY_ONLINE_NOTE : PAY_NOTE;
 }
+
+/** 承認制の有料イベント：申込みのときはカードを仮押さえするだけで、承認したときに引き落とす */
+export const APPROVAL_PAY_NOTE = 'お申込みのときにカードで仮押さえし、主催者が承認したときに引き落とします。承認されなかった場合は請求されません。';
+
+/** イベントのページ・申込み画面に出す「承認制」の行 */
+const approvalHtml = (e) => (e.approval_required ? '<dt>参加方法</dt><dd>承認制<br><span class="muted">主催者が申込みを確認し、承認すると参加確定です</span></dd>' : '');
 
 /** キャンセル規定（カード払いのイベントだけ） */
 const policyHtml = (e) =>
@@ -137,6 +151,8 @@ th{color:var(--gray);font-weight:400}
 .regs td.c-act{grid-row:1;grid-column:3}
 }
 .inline{display:inline}
+.acts{display:inline-flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}
+.acts button.primary{border:1px solid var(--lime)}
 footer{max-width:760px;margin:0 auto;padding:0 20px 40px;color:var(--gray);font-size:12px}
 footer a{color:var(--gray);margin-left:16px}
 dl.info.legal{grid-template-columns:1fr;gap:2px 0}
@@ -235,11 +251,12 @@ export function eventPage(e, { now, origin = '', manage = null }) {
 <div class="when-where"><div class="ww">${LIST_ICON.clock}<span>${esc(fmtRange(e.starts_at, e.ends_at))}</span></div></div>
 ${cta}`;
   const owner = manage
-    ? `<div class="owner-bar"><span>${esc(manage.text)}${e.visibility === 'private' ? '<br><span class="muted">プライベートのイベントです（URL を知っている人だけが開けます）</span>' : ''}</span><a class="btn small" href="${esc(manage.href)}">${esc(manage.label)}</a></div>`
+    ? `<div class="owner-bar"><span>${esc(manage.text)}${e.visibility === 'private' ? '<br><span class="muted">限定公開のイベントです（URL を知っている人だけが開けます）</span>' : ''}</span><a class="btn small" href="${esc(manage.href)}">${esc(manage.label)}</a></div>`
     : '';
   const body = `${owner}${e.image_version ? `<div class="hero"><img class="cover" src="${esc(imageUrl(e))}" alt=""><div>${head}</div></div>` : head}
 <dl class="info">
-<dt>定員</dt><dd>${esc(e.capacity)}名（参加確定 ${esc(e.confirmed_count)}名）</dd>
+<dt>定員</dt><dd>${esc(e.capacity)}名（参加確定 ${esc(e.confirmed_count - (e.pending_count || 0))}名${e.pending_count ? `・承認待ち ${esc(e.pending_count)}名` : ''}）</dd>
+${approvalHtml(e)}
 <dt>参加費</dt><dd>${esc(yen(e.fee_yen))}<br><span class="muted">${esc(payNote(e))}</span></dd>
 ${e.apply_deadline ? `<dt>締切</dt><dd>${esc(fmtDateTime(e.apply_deadline))}</dd>` : ''}
 ${policyHtml(e)}
@@ -264,6 +281,7 @@ export function applyPage(e, { now, error = '', values = {}, turnstileSiteKey = 
   const form = blocker
     ? `<div class="notice">${esc(blocker)}</div><p><a href="/e/${esc(e.id)}">イベントのページへもどる</a></p>`
     : `${full ? '<div class="notice">いまは満員です。キャンセルが出たら申込み順に繰り上がり、確定したらお知らせします。</div>' : ''}
+${e.approval_required ? '<div class="notice">このイベントは承認制です。主催者が申込みを確認し、承認すると参加確定です。結果はメールでお知らせします。</div>' : ''}
 ${error ? `<div class="notice err">${esc(error)}</div>` : ''}
 <form method="post" action="/e/${esc(e.id)}/apply">
 <div class="f"><label for="name">お名前<span class="req">必須</span></label><input id="name" name="name" required maxlength="60" autocomplete="name" value="${v('name')}"></div>
@@ -277,11 +295,13 @@ ${
         ? `<dl class="info">${policyHtml(e)}</dl><p class="muted">${
             full
               ? `キャンセル待ちの間はお支払い不要です。繰り上がったら、${HOLD_PROMOTED_TEXT}にカードでお支払いいただきます。`
-              : `次の画面でカード（${esc(yen(e.fee_yen))}）をお支払いください。席は30分お取りします。お支払いが済むと参加確定です。`
+              : e.approval_required
+                ? `次の画面でカード情報を入力してください。参加費（${esc(yen(e.fee_yen))}）を仮押さえし、主催者が承認したときに引き落とします。承認されなかった場合は請求されません。席は30分お取りします。`
+                : `次の画面でカード（${esc(yen(e.fee_yen))}）をお支払いください。席は30分お取りします。お支払いが済むと参加確定です。`
           }</p>`
         : ''
     }
-<button class="primary big" type="submit">${full ? 'キャンセル待ちで申し込む' : e.pay_online ? 'お支払いへ進む' : 'この内容で申し込む'}</button>
+<button class="primary big" type="submit">${full ? 'キャンセル待ちで申し込む' : e.pay_online ? (e.approval_required ? 'カード情報の入力へ進む' : 'お支払いへ進む') : 'この内容で申し込む'}</button>
 </form>`;
   const extraHead = turnstileSiteKey && !blocker ? '<script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>' : '';
   return layout('申込み', `<p><a class="back" href="/e/${esc(e.id)}">← もどる</a></p><h1>${full ? 'キャンセル待ちに申し込む' : '申し込む'}</h1>${summary}${form}`, { extraHead });
@@ -296,14 +316,28 @@ const REG_STATUS = {
 };
 
 export function registrationPage(reg, e, { justApplied = false, justPaid = false, payError = false, holdUntil = '', now = '', justCancelled = false, position = 0, mailState = '' }) {
-  const awaiting = reg.status === 'confirmed' && reg.pay_state === 'unpaid';
-  const [cls, label] = awaiting ? ['warn', 'お支払い待ち'] : REG_STATUS[reg.status];
+  const held = reg.pay_state === 'unpaid' && !!reg.authorized_until; // 承認待ちでカードを仮押さえ中
+  const awaiting = reg.status === 'confirmed' && reg.pay_state === 'unpaid' && !held; // カードの支払い（入力）待ち
+  const pending = reg.status === 'confirmed' && reg.approval === 'pending' && !awaiting; // 承認待ち
+  const payWord = reg.approval === 'pending' ? 'カード情報の入力' : 'お支払い';
+  const [cls, label] = awaiting
+    ? ['warn', `${payWord}待ち`]
+    : pending
+      ? ['warn', '承認待ち']
+      : reg.status === 'cancelled' && reg.approval === 'declined'
+        ? ['ng', '見送り']
+        : REG_STATUS[reg.status];
+  const PENDING_LEAD = '主催者が承認すると参加確定です。結果はメールでお知らせします。';
   let lead = '';
-  if (justPaid) lead = '<div class="notice ok">お支払いが完了しました。参加が確定しました。</div>';
-  else if (awaiting && payError) lead = '<div class="notice err">お支払い画面を開けませんでした。時間をおいて「お支払いへ進む」をもう一度押してください。</div>';
-  else if (justApplied && awaiting) lead = '<div class="notice">お申込みを受け付けました。お支払いが済むと参加確定です。</div>';
+  if (justPaid && held) lead = `<div class="notice ok">カードの仮押さえが済み、お申込みを受け付けました。${PENDING_LEAD}承認されたときに引き落とされます。</div>`;
+  else if (justPaid) lead = '<div class="notice ok">お支払いが完了しました。参加が確定しました。</div>';
+  else if (awaiting && payError) lead = `<div class="notice err">${payWord}の画面を開けませんでした。時間をおいて、下のボタンをもう一度押してください。</div>`;
+  else if (justApplied && awaiting) lead = `<div class="notice">お申込みを受け付けました。${reg.approval === 'pending' ? 'カード情報を入力すると、お申込み完了です。' : 'お支払いが済むと参加確定です。'}</div>`;
+  else if (justApplied && pending) lead = `<div class="notice">お申込みを受け付けました。${PENDING_LEAD}</div>`;
   else if (justApplied && reg.status === 'confirmed') lead = '<div class="notice ok">お申込みありがとうございます。参加が確定しました。</div>';
-  if (justApplied && reg.status === 'waitlisted') lead = `<div class="notice">キャンセル待ち（${position}番目）で受け付けました。繰り上がったら参加確定になります。</div>`;
+  if (justApplied && reg.status === 'waitlisted') lead = `<div class="notice">キャンセル待ち（${position}番目）で受け付けました。繰り上がったら参加確定になります。${reg.approval === 'pending' ? '承認制のため、主催者の承認も必要です。' : ''}</div>`;
+  if (!lead && reg.status === 'cancelled' && reg.approval === 'declined')
+    lead = `<div class="notice">${reg.cancelled_by === 'system' ? '期限までに主催者の承認が得られなかったため、' : ''}今回はご参加いただけないことになりました。</div>`;
   if (justCancelled) lead = '<div class="notice">申込みを取り消しました。</div>';
   // このページには取り消しボタンを出さない（取り消しは確認メールの「キャンセルする」から）
   const cancelNote =
@@ -312,8 +346,14 @@ export function registrationPage(reg, e, { justApplied = false, justPaid = false
       : '';
   const payBox =
     awaiting && e.status !== 'cancelled' && (!now || now < e.starts_at)
-      ? `<div class="pay-box"><p>${holdUntil ? `<b>${esc(fmtDateTime(holdUntil))}</b> までにお支払いください。過ぎると申込みは取り消され、席は次の方に回ります。` : 'お支払いが済むと参加確定です。'}</p>
-<form method="post" action="/r/${esc(reg.manage_token)}/pay"><button class="primary big" type="submit">お支払いへ進む（${esc(yen(reg.amount_yen))}）</button></form></div>`
+      ? `<div class="pay-box"><p>${
+          reg.approval === 'pending'
+            ? `${holdUntil ? `<b>${esc(fmtDateTime(holdUntil))}</b> までに` : ''}カード情報を入力してください。参加費を仮押さえし、主催者が承認したときに引き落とします（承認されなかった場合は請求されません）。${holdUntil ? '期限を過ぎると申込みは取り消され、席は次の方に回ります。' : ''}`
+            : holdUntil
+              ? `<b>${esc(fmtDateTime(holdUntil))}</b> までにお支払いください。過ぎると申込みは取り消され、席は次の方に回ります。`
+              : 'お支払いが済むと参加確定です。'
+        }</p>
+<form method="post" action="/r/${esc(reg.manage_token)}/pay"><button class="primary big" type="submit">${payWord}へ進む（${esc(yen(reg.amount_yen))}）</button></form></div>`
       : '';
   const body = `${lead}<h1>申込み内容</h1>
 <p><span class="badge ${cls}">${label}</span>${reg.status === 'waitlisted' && position ? `<span class="muted">${position}番目</span>` : ''}</p>${payBox}
@@ -321,6 +361,7 @@ export function registrationPage(reg, e, { justApplied = false, justPaid = false
 <dt>イベント</dt><dd><a href="/e/${esc(e.id)}">${esc(e.title)}</a>${e.status === 'cancelled' ? ' <span class="badge ng">中止</span>' : ''}</dd>
 <dt>日時</dt><dd>${esc(fmtRange(e.starts_at, e.ends_at))}</dd>
 <dt>場所</dt><dd>${esc(e.venue_name)}</dd>
+${reg.approval ? approvalHtml({ approval_required: 1 }) : ''}
 <dt>参加費</dt><dd>${esc(yen(reg.pay_state ? reg.amount_yen : e.fee_yen))}<br><span class="muted">${esc(payNote(e, reg))}</span></dd>
 <dt>お名前</dt><dd>${esc(reg.name)}</dd>
 ${reg.pay_state ? policyHtml({ ...e, pay_online: true }) : ''}
@@ -340,9 +381,11 @@ ${
     ? refund.rate === 0
       ? '<dt>返金</dt><dd><b>返金なし</b><br><span class="muted">開催日の当日のキャンセルのため</span></dd>'
       : `<dt>返金</dt><dd><b>${esc(yen(refund.amount))}</b><br><span class="muted">お支払い ${esc(yen(refund.paid))} から決済手数料 ${esc(yen(refund.fee))} を引いた額の${refund.rate}%。カード会社によって、反映まで数日かかることがあります</span></dd>`
-    : reg.pay_state === 'unpaid'
-      ? '<dt>料金</dt><dd>お支払い前のため、かかりません</dd>'
-      : ''
+    : reg.pay_state === 'unpaid' && reg.authorized_until
+      ? '<dt>料金</dt><dd>カードの仮押さえを取り消します。請求はありません</dd>'
+      : reg.pay_state === 'unpaid'
+        ? '<dt>料金</dt><dd>お支払い前のため、かかりません</dd>'
+        : ''
 }
 ${reg.pay_state ? policyHtml({ ...e, pay_online: true }) : ''}
 </dl>`;
@@ -383,9 +426,12 @@ export function tokushohoPage({ contact = '' } = {}) {
     ['販売価格', '各イベントのページに表示する参加費（税込）'],
     ['参加費以外に必要な料金', '会場までの交通費、インターネットの通信料などは、お客様のご負担となります'],
     ['お支払い方法', 'クレジットカード（Stripe）'],
-    ['お支払いの時期', 'お申込みのとき（キャンセル待ちの場合は、繰り上がったとき）'],
+    ['お支払いの時期', 'お申込みのとき（キャンセル待ちの場合は、繰り上がったとき）。承認制のイベントは、お申込みのときにカードで参加費を仮押さえし、主催者が承認したときに引き落とします。承認されなかった場合は請求しません'],
     ['サービスの提供時期', '各イベントのページに記載の日時'],
-    ['お申込みの有効期限', 'お申込みから35分以内（キャンセル待ちから繰り上がった場合は12時間以内）にお支払いがない場合、お申込みは取り消されます'],
+    [
+      'お申込みの有効期限',
+      'お申込みから35分以内（キャンセル待ちから繰り上がった場合は12時間以内）にお支払い（承認制のイベントはカード情報の入力）がない場合、お申込みは取り消されます。承認制のイベントで、期限（カードの仮押さえの期限、または開始時刻）までに主催者が承認しなかった場合も、お申込みは取り消され、請求はありません',
+    ],
     [
       'キャンセル・返金',
       `<ul>
@@ -428,8 +474,8 @@ export function adminLoginPage(error = '') {
 export function adminListPage(events, { flash = '' } = {}) {
   const rows = events
     .map(
-      (e) => `<a class="card" href="/admin/events/${esc(e.id)}"><div>${seatsBadge(e)}${e.visibility === 'private' ? '<span class="badge">プライベート</span>' : ''}</div><div class="t">${esc(e.title)}</div>
-<div class="muted">${esc(fmtRange(e.starts_at, e.ends_at))}　確定 ${e.confirmed_count}/${e.capacity}名　キャンセル待ち ${e.waitlisted_count}名</div></a>`,
+      (e) => `<a class="card" href="/admin/events/${esc(e.id)}"><div>${seatsBadge(e)}${e.visibility === 'private' ? '<span class="badge">限定公開</span>' : ''}${e.approval_required ? '<span class="badge">承認制</span>' : ''}</div><div class="t">${esc(e.title)}</div>
+<div class="muted">${esc(fmtRange(e.starts_at, e.ends_at))}　確定 ${e.confirmed_count - (e.pending_count || 0)}/${e.capacity}名${e.pending_count ? `　承認待ち ${e.pending_count}名` : ''}　キャンセル待ち ${e.waitlisted_count}名</div></a>`,
     )
     .join('');
   return layout(
@@ -462,6 +508,7 @@ const ICON = {
   level: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 20v-5M12 20V10M19 20V4"/></svg>',
   wait: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg>',
   photo: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="3"/><circle cx="9" cy="10.5" r="1.8"/><path d="M21 16l-5-5-8 8"/></svg>',
+  check: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M8.5 12.2l2.4 2.4 4.8-5"/></svg>',
   stop: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5h14v14H5z"/><path d="M9 12h6"/></svg>',
   globe: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.5 2.6 3.5 5.4 3.5 8.5s-1 5.9-3.5 8.5c-2.5-2.6-3.5-5.4-3.5-8.5s1-5.9 3.5-8.5z"/></svg>',
 };
@@ -563,7 +610,7 @@ const FORM_CSS = `
 /** 公開範囲の説明（作成画面の「公開範囲」の下に出す。admin-form.js でも同じ文を使う） */
 export const VIS_NOTE = {
   public: 'Spolynks のイベント一覧に載ります',
-  private: '一覧には出ず、URL を知っている人だけが開けます',
+  private: 'URL を知っている人だけが開けます（一覧には出ません）',
 };
 
 /** 参加者が作るイベントで、参加費を変えようとしたときに出す Stripe の案内（ボタンは準備中） */
@@ -637,8 +684,8 @@ export function adminEventForm(e, { error = '', mapsKey = '', host = null } = {}
 <div class="opts-h">設定</div>
 <div class="box">
 <label class="opt">${ICON.globe}<span class="k">公開範囲<small data-vis-note>${e?.visibility === 'private' ? VIS_NOTE.private : VIS_NOTE.public}</small></span><select name="visibility" aria-label="公開範囲" data-vis>${[
-    ['public', 'パブリック'],
-    ['private', 'プライベート'],
+    ['public', '公開'],
+    ['private', '限定公開'],
   ]
     .map(([k, l]) => `<option value="${k}"${(e?.visibility || 'public') === k ? ' selected' : ''}>${l}</option>`)
     .join('')}</select></label>
@@ -649,6 +696,7 @@ ${
     : `<label class="opt">${ICON.yen}<span class="k">参加費</span><input name="fee_yen" type="number" min="0" max="1000000" step="100" inputmode="numeric" placeholder="0" value="${v('fee_yen', 3000)}"><span class="u">円</span></label>`
 }
 <label class="opt">${ICON.users}<span class="k">定員</span><input name="capacity" type="number" min="1" max="500" required inputmode="numeric" value="${v('capacity', 12)}"><span class="u">名</span></label>
+<label class="opt">${ICON.check}<span class="k">承認制<small>承認した人だけ参加確定${host ? '' : '（有料は承認したときに引き落とし）'}</small></span><span class="sw"><input type="checkbox" name="approval" value="1"${e?.approval_required ? ' checked' : ''}><span></span></span></label>
 <label class="opt">${ICON.wait}<span class="k">キャンセル待ち<small>満員のあとも申込みを受け、空きが出たら順に繰り上げ</small></span><span class="sw"><input type="checkbox" name="waitlist" value="1"${e?.waitlist_enabled === 0 ? '' : ' checked'}><span></span></span></label>
 <label class="opt wide">${ICON.stop}<span class="k">申込み締切<small>空欄なら開始時刻まで</small></span><input name="apply_deadline" type="datetime-local" value="${v('apply_deadline')}"></label>
 </div>
@@ -683,25 +731,45 @@ export function adminEventPage(e, regs, { origin, flash = '', host = null, now =
   const active = regs.filter((r) => r.status !== 'cancelled');
   const t = host?.token ? esc(host.token) : '';
   const P = host
-    ? { edit: `/m/${t}/edit`, csv: `/m/${t}/registrations.csv`, cancel: (id) => `/m/${t}/registrations/${esc(id)}/cancel` }
-    : { edit: `/admin/events/${esc(e.id)}/edit`, csv: `/admin/events/${esc(e.id)}/registrations.csv`, cancel: (id) => `/admin/registrations/${esc(id)}/cancel` };
+    ? { edit: `/m/${t}/edit`, csv: `/m/${t}/registrations.csv`, act: (id, a) => `/m/${t}/registrations/${esc(id)}/${a}` }
+    : { edit: `/admin/events/${esc(e.id)}/edit`, csv: `/admin/events/${esc(e.id)}/registrations.csv`, act: (id, a) => `/admin/registrations/${esc(id)}/${a}` };
+  const held = (r) => r.pay_state === 'unpaid' && !!r.authorized_until; // カードを仮押さえ中
   const payCell = (r) =>
     r.pay_state === 'paid'
       ? `<br><span class="muted">支払い済 ${esc(yen(r.amount_yen))}</span>`
       : r.pay_state === 'refunded'
         ? `<br><span class="muted">返金 ${esc(yen(r.refund_yen))}／${esc(yen(r.amount_yen))}</span>`
-        : '';
-  const badge = (r) => (r.status === 'confirmed' && r.pay_state === 'unpaid' ? ['warn', '支払い待ち'] : REG_STATUS[r.status]);
-  const row = (r, i) => `<tr><td class="c-no">${i + 1}</td><td><span class="badge ${badge(r)[0]}">${badge(r)[1]}</span>${payCell(r)}</td>
+        : held(r) && r.status !== 'cancelled'
+          ? `<br><span class="muted">仮押さえ ${esc(yen(r.amount_yen))}<br>${esc(fmtDateTime(nowJstOf(r.authorized_until)))} までに承認</span>`
+          : '';
+  const badge = (r) => {
+    if (r.status === 'confirmed' && r.pay_state === 'unpaid' && !held(r)) return ['warn', r.approval === 'pending' ? 'カード入力待ち' : '支払い待ち'];
+    if (r.status === 'confirmed' && r.approval === 'pending') return ['warn', '承認待ち'];
+    if (r.status === 'cancelled' && r.approval === 'declined') return ['ng', '見送り'];
+    return REG_STATUS[r.status];
+  };
+  const btn = (r, a, label, cls) => `<form class="inline" method="post" action="${P.act(r.id, a)}"><button class="small${cls ? ` ${cls}` : ''}" type="submit">${label}</button></form>`;
+  const actions = (r) => {
+    if (r.status === 'cancelled')
+      return esc(r.approval === 'declined' ? (r.cancelled_by === 'system' ? '承認期限切れ' : '見送り') : { organizer: '主催者', system: '期限切れ' }[r.cancelled_by] || '本人');
+    if (r.approval !== 'pending') return btn(r, 'cancel', '取消', 'danger');
+    // 承認待ち：カード入力の前は承認できない（入力が済むと仮押さえされ、承認できる）
+    const canApprove = !(r.status === 'confirmed' && r.pay_state === 'unpaid' && !held(r));
+    return `<span class="acts">${canApprove ? btn(r, 'approve', '承認', 'primary') : ''}${btn(r, 'decline', '見送る', 'danger')}</span>`;
+  };
+  const statusCell = (r) => `<span class="badge ${badge(r)[0]}">${badge(r)[1]}</span>${r.status === 'waitlisted' && r.approval ? `<br><span class="muted">${r.approval === 'approved' ? '承認済み' : '承認待ち'}</span>` : ''}${payCell(r)}`;
+  const row = (r, i) => `<tr><td class="c-no">${i + 1}</td><td>${statusCell(r)}</td>
 <td class="c-name">${esc(r.name)}</td><td class="c-contact">${esc(r.email)}${r.phone ? `<br>${esc(r.phone)}` : ''}</td><td class="c-level">${esc(r.level)}</td><td class="desc c-note">${esc(r.note)}</td>
-<td class="c-act">${r.status !== 'cancelled' ? `<form class="inline" method="post" action="${P.cancel(r.id)}"><button class="small danger" type="submit">取消</button></form>` : esc({ organizer: '主催者', system: '期限切れ' }[r.cancelled_by] || '本人')}</td></tr>`;
+<td class="c-act">${actions(r)}</td></tr>`;
+  const pendingN = e.pending_count || 0;
   const publicUrl = `${origin}/e/${e.id}`;
   return layout(
     e.title,
     `${flash ? `<div class="notice ok">${esc(flash)}</div>` : ''}${e.image_version ? `<div class="hero"><img class="cover" src="${esc(imageUrl(e))}" alt=""><div><div>${seatsBadge(e)}</div><h1>${esc(e.title)}</h1></div></div>` : `<div>${seatsBadge(e)}</div><h1>${esc(e.title)}</h1>`}
 <dl class="info"><dt>日時</dt><dd>${esc(fmtRange(e.starts_at, e.ends_at))}</dd><dt>場所</dt><dd>${esc(e.venue_name)}</dd>
-<dt>申込み</dt><dd>確定 ${e.confirmed_count}/${e.capacity}名・キャンセル待ち ${e.waitlisted_count}名</dd>
-<dt>公開範囲</dt><dd>${e.visibility === 'private' ? 'プライベート<br><span class="muted">一覧には出ず、下の URL を知っている人だけが開けます</span>' : 'パブリック<br><span class="muted">Spolynks のイベント一覧に載ります</span>'}</dd>
+<dt>申込み</dt><dd>確定 ${e.confirmed_count - pendingN}/${e.capacity}名${pendingN ? `・<b>承認待ち ${pendingN}名</b>` : ''}・キャンセル待ち ${e.waitlisted_count}名</dd>
+<dt>参加方法</dt><dd>${e.approval_required ? '承認制<br><span class="muted">申込みを確認して「承認」か「見送る」を選んでください。有料なら承認したときに引き落とし、見送ると請求されません</span>' : '申し込んだら参加確定'}</dd>
+<dt>公開範囲</dt><dd>${e.visibility === 'private' ? '限定公開<br><span class="muted">下の URL を知っている人だけが開けます（一覧には出ません）</span>' : '公開<br><span class="muted">Spolynks のイベント一覧に載ります</span>'}</dd>
 <dt>${e.visibility === 'private' ? '共有用URL' : '公開URL'}</dt><dd><a href="/e/${esc(e.id)}" target="_blank">${esc(publicUrl)}</a>${
        e.status === 'draft'
          ? '<br><span class="muted">下書きのため、まだ公開されていません</span>'

@@ -28,6 +28,11 @@ const STATUS_TEXT = {
   awaiting: 'お支払いをお待ちしています',
   promoted_pay: '席が空きました。お支払いをお願いします',
   expired: 'お支払いの期限が過ぎたため、申込みを取り消しました',
+  pending: 'お申込みを受け付けました（承認待ち）',
+  promoted_pending: '席が空きました（承認待ち）',
+  approved: '参加が承認されました',
+  declined: '今回はご参加いただけないことになりました',
+  approval_request: '承認待ちの申込みがあります',
 };
 
 // 種類ごとの本文（帯の下の一文）
@@ -41,7 +46,19 @@ const LEAD_TEXT = {
   awaiting: '席を30分お取りしています。お支払いが済むと参加確定です。お支払い画面を閉じてしまった場合は、「お支払いへ進む」から続けられます。',
   promoted_pay: `キャンセルが出たため、キャンセル待ちから繰り上がりました。${HOLD_PROMOTED_HOURS}時間以内にお支払いください。お支払いが済むと参加確定です。期限を過ぎると、次の方に回ります。`,
   expired: 'お支払いが確認できなかったため、申込みを取り消しました。席は次の方に回ります。参加をご希望の場合は、もう一度お申し込みください。',
+  pending: 'このイベントは承認制です。主催者が内容を確認し、承認すると参加確定です。結果はメールでお知らせします。',
+  promoted_pending: 'キャンセルが出たため、キャンセル待ちから繰り上がりました。このイベントは承認制のため、主催者が承認すると参加確定です。結果はメールでお知らせします。',
+  approved: '主催者が参加を承認しました。参加確定です。当日お会いできるのを楽しみにしています。',
+  declined: '誠に申し訳ありませんが、主催者の判断により、今回のお申込みはお受けできないことになりました。',
+  approval_request: '承認制のイベントに申込みがありました。管理画面で「承認」か「見送る」を選んでください。',
 };
+
+/** 帯の見出し（承認制でカードを仮押さえするときは「お支払い」を「カード情報の入力」にする） */
+function headText(kind, event, reg) {
+  if (kind === 'awaiting' && reg.approval === 'pending') return 'カード情報の入力をお待ちしています';
+  if (kind === 'promoted_pay' && reg.approval === 'pending') return '席が空きました。カード情報の入力をお願いします';
+  return STATUS_TEXT[kind];
+}
 
 /** 種類と申込みの状況に合わせた本文の一文 */
 function leadText(kind, event, reg) {
@@ -50,7 +67,22 @@ function leadText(kind, event, reg) {
   if (kind === 'waitlisted' && reg.pay_state === 'unpaid') t = `${t}繰り上がったら、カードでお支払いいただきます（キャンセル待ちの間はお支払い不要です）。`;
   if (kind === 'cancelled' && reg.refund_yen > 0) t = `${t}${yen(reg.refund_yen)}を返金しました。カード会社によって、反映まで数日かかることがあります。`;
   if (kind === 'event_cancelled' && reg.refund_yen > 0) t = `${t}お支払いいただいた参加費（${yen(reg.refund_yen)}）は全額返金しました。カード会社によって、反映まで数日かかることがあります。`;
-  if (kind === 'promoted_pay' && reg.hold_until) t = `キャンセルが出たため、キャンセル待ちから繰り上がりました。${fmtDateTime(nowJst(Date.parse(reg.hold_until)))} までにお支払いください。お支払いが済むと参加確定です。期限を過ぎると、次の方に回ります。`;
+  const held = reg.pay_state === 'unpaid' && reg.authorized_until; // カードを仮押さえ中
+  const until = (iso) => fmtDateTime(nowJst(Date.parse(iso)));
+  if (kind === 'pending' && held) t = `${t}参加費（${yen(reg.amount_yen)}）はカードで仮押さえしています。承認されたときに引き落とされ、承認されなかった場合は請求されません。`;
+  if (kind === 'approved' && reg.status === 'waitlisted')
+    t = `主催者が参加を承認しました。いまはキャンセル待ちのため、空きが出て繰り上がったら参加確定です${reg.pay_state === 'unpaid' ? '（そのときにカードでお支払いいただきます）' : ''}。`;
+  if (kind === 'approved' && reg.pay_state === 'paid') t = `${t}参加費（${yen(reg.amount_yen)}）を引き落としました。`;
+  if (kind === 'declined' && reg.cancelled_by === 'system') t = '期限までに主催者の承認が得られなかったため、お申込みを取り消しました。申し訳ありません。';
+  if (['declined', 'cancelled', 'event_cancelled'].includes(kind) && reg.released) t = `${t}カードの仮押さえは取り消しました。請求はありません。`;
+  if (kind === 'waitlisted' && reg.approval === 'pending') t = `${t}このイベントは承認制のため、繰り上がったあと、主催者が承認すると参加確定です。`;
+  if (kind === 'awaiting' && reg.approval === 'pending')
+    t = '席を30分お取りしています。カード情報を入力すると、参加費を仮押さえしてお申込み完了です。引き落としは主催者が承認したときで、承認されなかった場合は請求されません。画面を閉じてしまった場合は、下のボタンから続けられます。';
+  if (kind === 'approval_request' && reg.applicant?.authorized_until)
+    t = `${t}参加費はカードで仮押さえ済みです。${until(reg.applicant.authorized_until)} までに承認しないと、自動で見送りになります（請求はされません）。`;
+  if (kind === 'promoted_pay' && reg.hold_until && reg.approval === 'pending')
+    t = `キャンセルが出たため、キャンセル待ちから繰り上がりました。${until(reg.hold_until)} までにカード情報を入力してください。参加費を仮押さえし、主催者が承認したときに引き落とします。期限を過ぎると、次の方に回ります。`;
+  else if (kind === 'promoted_pay' && reg.hold_until) t = `キャンセルが出たため、キャンセル待ちから繰り上がりました。${fmtDateTime(nowJst(Date.parse(reg.hold_until)))} までにお支払いください。お支払いが済むと参加確定です。期限を過ぎると、次の方に回ります。`;
   return t;
 }
 
@@ -62,24 +94,30 @@ const FONT = '-apple-system,BlinkMacSystemFont,&quot;Hiragino Sans&quot;,&quot;N
  * HTML はメールソフトで崩れないよう、表組みとインラインの style だけで組む。
  * base はロゴ画像の URL に使う（無ければロゴの代わりに文字を出す）。
  */
-const isHostMail = (kind) => kind === 'event_created';
+const isHostMail = (kind) => kind === 'event_created' || kind === 'approval_request';
 
 export function buildMail(kind, event, reg, link, base = '') {
-  const head = STATUS_TEXT[kind];
+  const head = headText(kind, event, reg);
   const subject = `【Spolynks】${head}：${event.title}`;
   const place = `${event.venue_name}${event.venue_address ? `（${event.venue_address}）` : ''}`;
-  const showLink = !['cancelled', 'event_cancelled', 'expired'].includes(kind) && !!link;
+  const showLink = !['cancelled', 'event_cancelled', 'expired', 'declined'].includes(kind) && !!link;
   const lead = leadText(kind, event, reg);
   const payButton = kind === 'awaiting' || kind === 'promoted_pay'; // 主ボタンを「お支払いへ進む」にする
-  const isHost = kind === 'event_created'; // 作った人へ：管理用リンクだけ（キャンセルは出さない）
+  const payLabel = reg.approval === 'pending' ? 'カード情報の入力へ進む' : 'お支払いへ進む';
+  const isHost = isHostMail(kind); // 作った人・主催者へ：管理用リンクだけ（キャンセルは出さない）
   const rows = [
     ['イベント', event.title],
     ['日時', fmtRange(event.starts_at, event.ends_at)],
     ['場所', place],
-    ['参加費', yen(reg.pay_state ? reg.amount_yen : event.fee_yen), isHostMail(kind) || kind === 'expired' ? '' : payNote(event, reg)],
+    ['参加費', yen(reg.pay_state ? reg.amount_yen : event.fee_yen), isHost || kind === 'expired' ? '' : payNote(event, reg)],
   ];
+  if (kind === 'approval_request') {
+    const a = reg.applicant;
+    rows.push(['申込者', a.name, a.status === 'waitlisted' ? 'キャンセル待ち' : '']);
+    if (a.note) rows.push(['連絡事項', a.note]);
+  }
   // カード払いの申込みには、キャンセル規定を添える
-  if (reg.pay_state && ['confirmed', 'promoted', 'awaiting', 'promoted_pay'].includes(kind)) rows.push(['キャンセル規定', policyLines(event).join('\n')]);
+  if (reg.pay_state && ['confirmed', 'promoted', 'awaiting', 'promoted_pay', 'pending', 'approved'].includes(kind)) rows.push(['キャンセル規定', policyLines(event).join('\n')]);
 
   const text = [
     `${reg.name} 様`,
@@ -90,7 +128,7 @@ export function buildMail(kind, event, reg, link, base = '') {
     ...rows.map(([k, val, note]) => `${k}：${val}${note ? `（${note}）` : ''}`),
     '',
     ...(showLink && isHost ? ['イベントの管理はこちら：', link, ''] : []),
-    ...(showLink && !isHost ? [payButton ? 'お支払いはこちら：' : '申込み内容の確認はこちら：', link, '', 'キャンセルはこちら：', `${link}/cancel`, ''] : []),
+    ...(showLink && !isHost ? [payButton ? `${payLabel.replace(/へ進む$/, '')}はこちら：` : '申込み内容の確認はこちら：', link, '', 'キャンセルはこちら：', `${link}/cancel`, ''] : []),
     'このメールは送信専用です。',
     'Spolynks',
   ].join('\n');
@@ -110,7 +148,7 @@ export function buildMail(kind, event, reg, link, base = '') {
   const button = showLink
     ? `<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:24px 0 8px"><tr>
 <td style="background:${C.navy};border:1px solid ${C.navy};border-radius:999px">
-<a href="${esc(link)}" style="display:inline-block;padding:11px 22px;color:#ffffff;font-size:14px;font-weight:700;text-decoration:none;border-radius:999px">${isHost ? 'イベントを管理する' : payButton ? 'お支払いへ進む' : '申込み内容を見る'}</a>
+<a href="${esc(link)}" style="display:inline-block;padding:11px 22px;color:#ffffff;font-size:14px;font-weight:700;text-decoration:none;border-radius:999px">${isHost ? 'イベントを管理する' : payButton ? payLabel : '申込み内容を見る'}</a>
 </td>${
       isHost
         ? ''

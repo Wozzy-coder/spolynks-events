@@ -4,6 +4,7 @@ import { randomId, nowJst } from './util.js';
 const COUNTS = `
   (SELECT COUNT(*) FROM registrations r WHERE r.event_id = e.id AND r.status = 'confirmed') AS confirmed_count,
   (SELECT COUNT(*) FROM registrations r WHERE r.event_id = e.id AND r.status = 'waitlisted') AS waitlisted_count,
+  (SELECT COUNT(*) FROM registrations r WHERE r.event_id = e.id AND r.status = 'confirmed' AND r.approval = 'pending') AS pending_count,
   (SELECT version FROM event_images i WHERE i.event_id = e.id) AS image_version`;
 
 export async function listPublicEvents(db, now = nowJst()) {
@@ -23,7 +24,7 @@ export async function getEvent(db, id) {
   return db.prepare(`SELECT e.*, ${COUNTS} FROM events e WHERE e.id = ?`).bind(id).first();
 }
 
-export const EVENT_FIELDS = ['title', 'starts_at', 'ends_at', 'apply_deadline', 'venue_name', 'venue_address', 'venue_url', 'level', 'capacity', 'fee_yen', 'description', 'status', 'waitlist_enabled', 'visibility'];
+export const EVENT_FIELDS = ['title', 'starts_at', 'ends_at', 'apply_deadline', 'venue_name', 'venue_address', 'venue_url', 'level', 'capacity', 'fee_yen', 'description', 'status', 'waitlist_enabled', 'visibility', 'approval_required'];
 
 export async function createEvent(db, data) {
   const id = randomId(8);
@@ -72,6 +73,7 @@ export async function updateEvent(db, id, data) {
 
 /**
  * 申込み。定員内なら confirmed、超えたら waitlisted（キャンセル待ちが無効なら入れない）。
+ * 承認制のイベントでは approval = 'pending'（席は取っておき、主催者が承認したら参加確定）。
  * 1つの INSERT で数えて決めるので、同時に申し込まれても定員を超えない。
  * pay（カード払いが要るとき）: { amount, holdUntil }。定員内なら支払い待ちで席を hold_until まで取っておく。
  * 返り値: { ok:true, registration } / { ok:false, reason:'duplicate'|'full'|'gone' }
@@ -83,7 +85,7 @@ export async function register(db, event, p, pay = null) {
   try {
     res = await db
       .prepare(
-        `INSERT INTO registrations (id, event_id, seq, name, email, phone, level, note, status, manage_token, pay_state, amount_yen, hold_until)
+        `INSERT INTO registrations (id, event_id, seq, name, email, phone, level, note, status, manage_token, pay_state, amount_yen, hold_until, approval)
          SELECT ?1, e.id,
            (SELECT COALESCE(MAX(seq), 0) + 1 FROM registrations WHERE event_id = e.id),
            ?2, ?3, ?4, ?5, ?6,
@@ -93,7 +95,8 @@ export async function register(db, event, p, pay = null) {
            CASE WHEN ?9 IS NULL THEN NULL ELSE 'unpaid' END,
            COALESCE(?9, 0),
            CASE WHEN ?9 IS NOT NULL AND (SELECT COUNT(*) FROM registrations WHERE event_id = e.id AND status = 'confirmed') < e.capacity
-                THEN ?10 ELSE NULL END
+                THEN ?10 ELSE NULL END,
+           CASE WHEN e.approval_required = 1 THEN 'pending' ELSE NULL END
          FROM events e
          WHERE e.id = ?8 AND e.status = 'open'
            AND (e.waitlist_enabled = 1 OR (SELECT COUNT(*) FROM registrations WHERE event_id = e.id AND status = 'confirmed') < e.capacity)`,
@@ -145,16 +148,23 @@ function promoteStatements(db, eventId, capacity) {
 
 /**
  * 申込みを取り消し、空いた枠にキャンセル待ちを繰り上げる（まとめて1つのトランザクション）。
- * 返り値: 繰り上がった申込み（いなければ空配列）
+ * decline: 承認制で見送る（承認待ちの申込みだけ。by = 'system' は承認の期限切れ）
+ * 返り値: { changed, promoted: 繰り上がった申込み（いなければ空配列） }
  */
-export async function cancelRegistration(db, reg, by) {
+export async function cancelRegistration(db, reg, by, { decline = false } = {}) {
   const before = await db.prepare(`SELECT id FROM registrations WHERE event_id = ? AND status = 'waitlisted'`).bind(reg.event_id).all();
   const ev = await db.prepare('SELECT capacity FROM events WHERE id = ?').bind(reg.event_id).first();
-  // 期限切れ（by = 'system'）は、その間に支払いが済んでいたら取り消さない
-  const guard = by === 'system' ? ` AND pay_state = 'unpaid' AND hold_until < strftime('%Y-%m-%dT%H:%M:%fZ','now')` : '';
+  const NOW = `strftime('%Y-%m-%dT%H:%M:%fZ','now')`;
+  let guard = '';
+  // 期限切れ（by = 'system'）は、その間に支払い・承認が済んでいたら取り消さない
+  if (decline) guard = ` AND approval = 'pending'${by === 'system' ? ` AND authorized_until < ${NOW}` : ''}`;
+  else if (by === 'system') guard = ` AND pay_state = 'unpaid' AND authorized_until IS NULL AND hold_until < ${NOW}`;
   const results = await db.batch([
     db
-      .prepare(`UPDATE registrations SET status = 'cancelled', cancelled_by = ?, cancelled_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'), hold_until = NULL WHERE id = ? AND status <> 'cancelled'${guard}`)
+      .prepare(
+        `UPDATE registrations SET status = 'cancelled', cancelled_by = ?, cancelled_at = ${NOW}, hold_until = NULL, authorized_until = NULL${decline ? `, approval = 'declined'` : ''}
+         WHERE id = ? AND status <> 'cancelled'${guard}`,
+      )
       .bind(by, reg.id),
     ...promoteStatements(db, reg.event_id, ev?.capacity),
   ]);
@@ -188,12 +198,51 @@ export async function markPaid(db, regId, { sessionId, paymentIntent, amount }) 
   const r = await db
     .prepare(
       `UPDATE registrations SET pay_state = 'paid', amount_yen = ?4, stripe_session_id = ?2, stripe_payment_intent = ?3,
-         paid_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'), hold_until = NULL
-       WHERE id = ?1 AND status = 'confirmed' AND pay_state = 'unpaid'`,
+         paid_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'), hold_until = NULL, authorized_until = NULL
+       WHERE id = ?1 AND status = 'confirmed' AND pay_state = 'unpaid' AND authorized_until IS NULL`,
     )
     .bind(regId, sessionId, paymentIntent, amount)
     .run();
   return r.meta.changes > 0;
+}
+
+/** カードを仮押さえした（承認制）。席は承認か期限（until）まで取っておく。変わったら true */
+export async function markAuthorized(db, regId, { sessionId, paymentIntent, amount, until }) {
+  const r = await db
+    .prepare(
+      `UPDATE registrations SET amount_yen = ?4, stripe_session_id = ?2, stripe_payment_intent = ?3, authorized_until = ?5, hold_until = NULL
+       WHERE id = ?1 AND status = 'confirmed' AND pay_state = 'unpaid' AND authorized_until IS NULL`,
+    )
+    .bind(regId, sessionId, paymentIntent, amount, until)
+    .run();
+  return r.meta.changes > 0;
+}
+
+/** 承認する。captured: 仮押さえを引き落とした（支払い済みにする）。変わったら true */
+export async function approveRegistration(db, regId, { captured = false } = {}) {
+  const r = await db
+    .prepare(
+      `UPDATE registrations SET approval = 'approved'${
+        captured ? `, pay_state = 'paid', paid_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'), authorized_until = NULL` : ''
+      } WHERE id = ?1 AND status <> 'cancelled' AND approval = 'pending'`,
+    )
+    .bind(regId)
+    .run();
+  return r.meta.changes > 0;
+}
+
+
+/** 承認の期限を過ぎた承認待ち（カードを仮押さえ中）の申込み */
+export async function listExpiredApprovals(db, eventId = null) {
+  const { results } = await db
+    .prepare(
+      `SELECT * FROM registrations WHERE status <> 'cancelled' AND approval = 'pending'
+         AND authorized_until < strftime('%Y-%m-%dT%H:%M:%fZ','now') AND (?1 IS NULL OR event_id = ?1)
+       ORDER BY authorized_until LIMIT 50`,
+    )
+    .bind(eventId)
+    .all();
+  return results;
 }
 
 /** 決済手数料を記録する */

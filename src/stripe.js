@@ -48,6 +48,8 @@ async function api(env, method, path, params, idempotencyKey) {
 
 /** 支払い画面（Checkout Session）を作る。expiresAt は秒（UNIX 時刻） */
 export function createCheckout(env, base, e, reg, expiresAt) {
+  // 承認制のイベント（まだ承認していない人）は、カードを仮押さえするだけにして、承認したときに引き落とす
+  const hold = needsApproval(e, reg);
   return api(env, 'POST', '/checkout/sessions', {
     mode: 'payment',
     locale: 'ja',
@@ -60,11 +62,14 @@ export function createCheckout(env, base, e, reg, expiresAt) {
     expires_at: expiresAt,
     line_items: { 0: { quantity: 1, price_data: { currency: 'jpy', unit_amount: reg.amount_yen, product_data: { name: `${e.title}（${fmtDateTime(e.starts_at)}）` } } } },
     metadata: { registration_id: reg.id, event_id: e.id },
-    payment_intent_data: { metadata: { registration_id: reg.id, event_id: e.id }, description: e.title },
+    payment_intent_data: { metadata: { registration_id: reg.id, event_id: e.id }, description: e.title, ...(hold ? { capture_method: 'manual' } : {}) },
     success_url: `${base}/r/${reg.manage_token}?paid=1&session_id={CHECKOUT_SESSION_ID}`,
     cancel_url: `${base}/r/${reg.manage_token}`,
   });
 }
+
+/** 承認がまだの申込みか（承認制のイベントで、承認していない人） */
+export const needsApproval = (e, reg) => !!e.approval_required && reg.approval !== 'approved';
 
 export const getSession = (env, id) => api(env, 'GET', `/checkout/sessions/${encodeURIComponent(id)}`);
 
@@ -80,6 +85,45 @@ export async function getFee(env, paymentIntent) {
   } catch {
     return null;
   }
+}
+
+/**
+ * 支払い画面で払われたか・仮押さえされたかを PaymentIntent で確かめる。
+ * 返り値: { status, captureBefore }（captureBefore は引き落とせる期限の UNIX 秒。分からなければ null）
+ */
+export async function getIntent(env, paymentIntent) {
+  const pi = await api(env, 'GET', `/payment_intents/${encodeURIComponent(paymentIntent)}?expand%5B%5D=latest_charge`);
+  const cb = pi?.latest_charge?.payment_method_details?.card?.capture_before;
+  return { status: pi?.status, amount: pi?.amount_capturable || pi?.amount, captureBefore: Number.isInteger(cb) ? cb : null };
+}
+
+/** 仮押さえした額を引き落とす（承認したとき） */
+export const capture = (env, paymentIntent) =>
+  api(env, 'POST', `/payment_intents/${encodeURIComponent(paymentIntent)}/capture`, {});
+
+/** 仮押さえを外す（見送ったとき・取り消したとき）。請求も手数料もかからない。すでに外れていれば何もしない */
+export async function releaseHold(env, paymentIntent) {
+  try {
+    await api(env, 'POST', `/payment_intents/${encodeURIComponent(paymentIntent)}/cancel`, {});
+  } catch (err) {
+    // すでに取り消し済み（期限切れで Stripe が外した等）なら外れている
+    if (err.code === 'payment_intent_unexpected_state') {
+      const pi = await getIntent(env, paymentIntent).catch(() => null);
+      if (pi?.status === 'canceled') return;
+    }
+    throw err;
+  }
+}
+
+/** 仮押さえの期限（日本の円のカードは最長30日、ほかは7日ほど）。Stripe が教えてくれなければ6日とする */
+export const AUTH_FALLBACK_DAYS = 6;
+const AUTH_MARGIN_MS = 3 * 3600 * 1000; // 期限ぎりぎりを避ける
+
+/** 承認を待てる期限（UTC ISO）：仮押さえの期限の少し前か、開始時刻の早いほう */
+export function approvalDeadline(e, captureBefore, now = Date.now()) {
+  const byCard = captureBefore ? captureBefore * 1000 - AUTH_MARGIN_MS : now + AUTH_FALLBACK_DAYS * 86400 * 1000;
+  const start = Date.parse(`${e.starts_at}:00+09:00`);
+  return new Date(Math.max(now, Math.min(byCard, Number.isFinite(start) ? start : byCard))).toISOString();
 }
 
 /** 開いている支払い画面を閉じる。閉じられなかったら（支払い済みなど）そのときの Session を返す */
