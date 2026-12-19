@@ -57,8 +57,6 @@ button.small,.btn.small{font-size:13px;padding:6px 14px}
 .mapbox summary{list-style:none;position:relative;cursor:pointer;border-radius:16px;overflow:hidden;border:1px solid var(--line)}
 .mapbox summary::-webkit-details-marker{display:none}
 .mapbox iframe{display:block;width:100%;height:220px;border:0;pointer-events:none;background:#eef2f6}
-.map-hint{position:absolute;right:10px;bottom:10px;font-size:12px;font-weight:700;background:rgba(255,255,255,.92);padding:4px 10px;border-radius:999px;box-shadow:0 1px 3px rgba(0,0,0,.15)}
-.mapbox[open] .map-hint{display:none}
 .mapbox .place-menu{max-width:none}
 .ww{display:flex;gap:8px;align-items:flex-start}
 .ww>svg{width:18px;height:18px;flex:none;margin-top:4px;fill:none;stroke:var(--gray);stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
@@ -214,7 +212,7 @@ ${cta}`;
 <dt>参加費</dt><dd>${esc(yen(e.fee_yen))}<br><span class="muted">${PAY_NOTE}</span></dd>
 ${e.apply_deadline ? `<dt>締切</dt><dd>${esc(fmtDateTime(e.apply_deadline))}</dd>` : ''}
 </dl>
-<details class="mapbox"><summary aria-label="地図アプリで開く"><iframe title="地図" loading="lazy" tabindex="-1" src="${esc(mapLinks(locationQuery(e)).embed)}"></iframe><span class="map-hint">タップして地図アプリで開く</span></summary>
+<details class="mapbox"><summary aria-label="地図アプリで開く"><iframe title="地図" loading="lazy" tabindex="-1" src="${esc(mapLinks(locationQuery(e)).embed)}"></iframe></summary>
 <div class="place-menu"><a target="_blank" rel="noopener" href="${esc(mapLinks(locationQuery(e)).googleRoute)}">Googleマップ</a><a target="_blank" rel="noopener" href="${esc(mapLinks(locationQuery(e)).appleRoute)}">Appleマップ</a></div></details>
 ${e.description ? `<h2>内容</h2><div class="desc">${esc(e.description)}</div>` : ''}`;
   const og = `<meta property="og:title" content="${esc(e.title)}"><meta property="og:type" content="website">${
