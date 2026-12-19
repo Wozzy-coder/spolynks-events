@@ -49,7 +49,6 @@ button.small,.btn.small{font-size:13px;padding:6px 14px}
 .place-menu a+a{border-top:1px solid var(--line)}
 .place-menu a:hover{background:#f2f5f8}
 .chip{display:inline-flex;align-items:center;font-size:13px;font-weight:700;padding:4px 12px;border-radius:999px;border:1px solid var(--line);text-decoration:none;background:#fff}
-.mapframe{display:block;width:100%;height:220px;border:0;border-radius:14px;margin:16px 0 0;background:#eef2f6}
 .cover{display:block;width:100%;aspect-ratio:1/1;object-fit:cover;border-radius:16px;background:#eef2f6}
 .hero{display:grid;grid-template-columns:220px 1fr;gap:22px;align-items:center;margin-bottom:16px}
 .hero h1{margin-bottom:0}
@@ -211,7 +210,6 @@ ${turnstileSiteKey ? `<div class="f"><div class="cf-turnstile" data-sitekey="${e
 <dt>参加費</dt><dd>${esc(yen(e.fee_yen))}<br><span class="muted">${PAY_NOTE}</span></dd>
 ${e.apply_deadline ? `<dt>締切</dt><dd>${esc(fmtDateTime(e.apply_deadline))}</dd>` : ''}
 </dl>
-<iframe class="mapframe" title="地図" loading="lazy" src="${esc(mapLinks(locationQuery(e)).embed)}"></iframe>
 ${e.description ? `<h2>内容</h2><div class="desc">${esc(e.description)}</div>` : ''}
 ${form}`;
   const extraHead = turnstileSiteKey && !blocker ? '<script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>' : '';
