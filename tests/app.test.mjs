@@ -241,7 +241,7 @@ test('非公開中（SITE_HIDDEN）は主催者だけが参加者向けのペー
     const c = login.headers.get('Set-Cookie').split(';')[0];
     const top = await get('/', { Cookie: c });
     assert.equal(top.status, 200);
-    assert.match(await top.text(), /ピックルボールのイベント/);
+    assert.match(await top.text(), /開催予定のイベント/);
 
     // 主催者が試しに申し込んだあと、メールのリンク（ログインしていないブラウザ）から申込み後のページを開ける
     const mk = await m.dispatchFetch(`${BASE}/admin/events`, { method: 'POST', redirect: 'manual', body: form({ title: '非公開テスト', date: '2099-06-01', start_time: '10:00', end_time: '12:00', location: 'テストコート', capacity: '8', fee_yen: '0', status: 'open', waitlist_present: '1' }), headers: { 'Content-Type': 'application/x-www-form-urlencoded', Cookie: c } });

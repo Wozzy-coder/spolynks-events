@@ -212,8 +212,11 @@ function dayHeading(date, today) {
   return `<h2 class="day">${label}<span> / ${wd}</span></h2>`;
 }
 
+/** 一覧の見出し（今日開催中のものも含めて、これからのイベントを日付順に並べる） */
+const LIST_TITLE = '開催予定のイベント';
+
 export function publicListPage(events, { today = '', isMine = () => false } = {}) {
-  if (!events.length) return layout('ピックルボールのイベント', '<h1>ピックルボールのイベント</h1><p class="muted">いま募集中のイベントはありません。</p>');
+  if (!events.length) return layout(LIST_TITLE, `<h1>${LIST_TITLE}</h1><p class="muted">いまは開催予定のイベントはありません。</p>`);
   let html = '', last = '';
   for (const e of events) {
     const date = e.starts_at.slice(0, 10);
@@ -227,7 +230,7 @@ export function publicListPage(events, { today = '', isMine = () => false } = {}
 <div class="ev-meta"><span>${LIST_ICON.clock}${esc(time)}</span><span class="ev-place">${LIST_ICON.pin}<i>${esc(e.venue_name)}</i></span></div>
 </div></a>`;
   }
-  return layout('ピックルボールのイベント', `<h1 class="sr">ピックルボールのイベント</h1>${html}`);
+  return layout(LIST_TITLE, `<h1 class="sr">${LIST_TITLE}</h1>${html}`);
 }
 
 /** 受付できるか。できないときは理由の文 */
