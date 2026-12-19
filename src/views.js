@@ -62,6 +62,20 @@ table{width:100%;border-collapse:collapse;font-size:14px}
 th,td{text-align:left;padding:8px 6px;border-bottom:1px solid var(--line);vertical-align:top}
 th{color:var(--gray);font-weight:400}
 .tablewrap{overflow-x:auto}
+.badge{white-space:nowrap}
+@media (max-width:560px){
+.regs thead{display:none}
+.regs,.regs tbody{display:block}
+.regs tr{display:grid;grid-template-columns:auto 1fr auto;gap:2px 10px;align-items:center;padding:12px 0;border-bottom:1px solid var(--line)}
+.regs td{border:0;padding:0}
+.regs td.c-no{display:none}
+.regs td.c-name{font-weight:700;font-size:15px}
+.regs td.c-contact,.regs td.c-level,.regs td.c-note{grid-column:1/-1;color:var(--navy)}
+.regs td.c-level:empty,.regs td.c-note:empty{display:none}
+.regs td.c-level:before{content:"経験：";color:var(--gray)}
+.regs td.c-note:before{content:"連絡：";color:var(--gray)}
+.regs td.c-act{grid-row:1;grid-column:3}
+}
 .inline{display:inline}
 footer{max-width:760px;margin:0 auto;padding:0 20px 40px;color:var(--gray);font-size:12px}
 @media (max-width:560px){.row{grid-template-columns:1fr}dl.info{grid-template-columns:5em 1fr}}
@@ -388,19 +402,19 @@ export function adminEventForm(e, { error = '' } = {}) {
 
 export function adminEventPage(e, regs, { origin, flash = '' }) {
   const active = regs.filter((r) => r.status !== 'cancelled');
-  const row = (r, i) => `<tr><td>${i + 1}</td><td><span class="badge ${REG_STATUS[r.status][0]}">${REG_STATUS[r.status][1]}</span></td>
-<td>${esc(r.name)}</td><td>${esc(r.email)}${r.phone ? `<br>${esc(r.phone)}` : ''}</td><td>${esc(r.level)}</td><td class="desc">${esc(r.note)}</td>
-<td>${r.status !== 'cancelled' ? `<form class="inline" method="post" action="/admin/registrations/${esc(r.id)}/cancel"><button class="small danger" type="submit">取消</button></form>` : esc(r.cancelled_by === 'organizer' ? '主催者' : '本人')}</td></tr>`;
+  const row = (r, i) => `<tr><td class="c-no">${i + 1}</td><td><span class="badge ${REG_STATUS[r.status][0]}">${REG_STATUS[r.status][1]}</span></td>
+<td class="c-name">${esc(r.name)}</td><td class="c-contact">${esc(r.email)}${r.phone ? `<br>${esc(r.phone)}` : ''}</td><td class="c-level">${esc(r.level)}</td><td class="desc c-note">${esc(r.note)}</td>
+<td class="c-act">${r.status !== 'cancelled' ? `<form class="inline" method="post" action="/admin/registrations/${esc(r.id)}/cancel"><button class="small danger" type="submit">取消</button></form>` : esc(r.cancelled_by === 'organizer' ? '主催者' : '本人')}</td></tr>`;
   const publicUrl = `${origin}/e/${e.id}`;
   return layout(
     e.title,
     `${flash ? `<div class="notice ok">${esc(flash)}</div>` : ''}${e.image_version ? `<div class="hero"><img class="cover" src="${esc(imageUrl(e))}" alt=""><div><div>${seatsBadge(e)}</div><h1>${esc(e.title)}</h1></div></div>` : `<div>${seatsBadge(e)}</div><h1>${esc(e.title)}</h1>`}
-<dl class="info"><dt>日時</dt><dd>${esc(fmtRange(e.starts_at, e.ends_at))}</dd><dt>会場</dt><dd>${esc(e.venue_name)}</dd>
+<dl class="info"><dt>日時</dt><dd>${esc(fmtRange(e.starts_at, e.ends_at))}</dd><dt>場所</dt><dd>${esc(e.venue_name)}</dd>
 <dt>申込み</dt><dd>確定 ${e.confirmed_count}/${e.capacity}名・キャンセル待ち ${e.waitlisted_count}名</dd>
 <dt>公開URL</dt><dd><a href="/e/${esc(e.id)}" target="_blank">${esc(publicUrl)}</a>${e.status === 'draft' ? '<br><span class="muted">下書きのため、まだ公開されていません</span>' : ''}</dd></dl>
 <p><a class="btn small" href="/admin/events/${esc(e.id)}/edit">編集する</a> <a class="btn small" href="/admin/events/${esc(e.id)}/registrations.csv">参加者をCSVで出す</a></p>
 <h2>参加者（${active.length}名）</h2>
-<div class="tablewrap"><table><thead><tr><th>#</th><th>状態</th><th>名前</th><th>連絡先</th><th>経験</th><th>連絡事項</th><th></th></tr></thead>
+<div class="tablewrap"><table class="regs"><thead><tr><th>#</th><th>状態</th><th>名前</th><th>連絡先</th><th>経験</th><th>連絡事項</th><th></th></tr></thead>
 <tbody>${regs.map(row).join('') || '<tr><td colspan="7" class="muted">まだ申込みはありません</td></tr>'}</tbody></table></div>`,
     { admin: true },
   );
