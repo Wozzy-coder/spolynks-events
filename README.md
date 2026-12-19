@@ -36,7 +36,11 @@ npm test                               # miniflare と D1 でのテスト
 
 ## 公開
 
-本番は `https://events.spolynks.com`（D1 はアジア（APAC）に置いた）。2回目からはコードを直して `npm run deploy` だけでよい。移行ファイルを足したときは先に `npm run db:migrate:remote`。
+本番は `https://events.spolynks.com`（D1 はアジア（APAC）に置いた）。
+
+**いまは非公開**：`wrangler.jsonc` の変数 `SITE_HIDDEN` が `"true"` のあいだ、参加者向けのページ（一覧・イベント・申込み・申込み後のページ）は「準備中」と出し、検索にも載せない。主催者は `/admin` でログインすれば、参加者向けのページもふだんどおり見られる。公開するときは `"false"` にして `npm run deploy`。
+
+2回目からはコードを直して `npm run deploy` だけでよい。移行ファイルを足したときは先に `npm run db:migrate:remote`。
 
 ### 初回の手順（記録）
 

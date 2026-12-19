@@ -145,6 +145,16 @@ async function route(request, env, ctx) {
     if (o && o !== url.origin) return new Response('Forbidden', { status: 403 });
   }
 
+  /* 非公開中（変数 SITE_HIDDEN が "true"）：参加者向けのページは、ログインした主催者にだけ見せる */
+  if (env.SITE_HIDDEN === 'true' && path !== '/admin' && !path.startsWith('/admin/')) {
+    if (path === '/robots.txt') {
+      return new Response('User-agent: *\nDisallow: /\n', { headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
+    }
+    if (!(await isAdmin(request, env))) {
+      return html(v.hiddenPage(), 503, { 'X-Robots-Tag': 'noindex, nofollow', 'Retry-After': '86400' });
+    }
+  }
+
   /* 公開ページ */
   if (path === '/' && method === 'GET') return html(v.publicListPage(await db.listPublicEvents(env.DB)));
 

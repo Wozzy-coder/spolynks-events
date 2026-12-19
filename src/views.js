@@ -171,6 +171,11 @@ export function messagePage(title, text, status = 200) {
   return { html: layout(title, `<h1>${esc(title)}</h1><p>${esc(text)}</p><p><a href="/">イベント一覧へ</a></p>`), status };
 }
 
+// 公開前（SITE_HIDDEN）に、主催者以外に見せるページ
+export function hiddenPage() {
+  return layout('準備中', '<h1>準備中</h1><p>このサイトはまだ公開していません。公開まで、もうしばらくお待ちください。</p>');
+}
+
 /* ---------- 主催者の画面 ---------- */
 
 export function adminLoginPage(error = '') {

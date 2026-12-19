@@ -9,8 +9,8 @@ const root = fileURLToPath(new URL('..', import.meta.url));
 let mf, DB, cookie;
 const BASE = 'https://events.test';
 
-before(async () => {
-  mf = new Miniflare({
+async function start(bindings = {}) {
+  const m = new Miniflare({
     modules: true,
     scriptPath: `${root}src/worker.js`,
     modulesRoot: root,
@@ -21,11 +21,16 @@ before(async () => {
     ],
     compatibilityDate: '2026-05-15',
     d1Databases: ['DB'],
-    bindings: { ADMIN_PASSWORD: 'secret-pass' },
+    bindings: { ADMIN_PASSWORD: 'secret-pass', ...bindings },
   });
-  DB = await mf.getD1Database('DB');
+  const db = await m.getD1Database('DB');
   const sql = readFileSync(`${root}migrations/0001_init.sql`, 'utf8').replace(/--[^\n]*/g, '');
-  for (const stmt of sql.split(';').map((s) => s.trim()).filter(Boolean)) await DB.prepare(stmt).run();
+  for (const stmt of sql.split(';').map((s) => s.trim()).filter(Boolean)) await db.prepare(stmt).run();
+  return { m, db };
+}
+
+before(async () => {
+  ({ m: mf, db: DB } = await start());
 });
 after(() => mf?.dispose());
 
@@ -191,4 +196,36 @@ test('ロゴ・アイコンを Worker から配る', async () => {
   assert.equal(png.headers.get('Content-Type'), 'image/png');
   assert.deepEqual(Buffer.from(await png.arrayBuffer()), readFileSync(`${root}public/apple-touch-icon.png`));
   assert.equal((await req('/favicon.svg')).status, 200);
+});
+
+test('非公開中（SITE_HIDDEN）は主催者だけが参加者向けのページを見られる', async () => {
+  const { m } = await start({ SITE_HIDDEN: 'true' });
+  try {
+    const get = (path, headers = {}) => m.dispatchFetch(BASE + path, { redirect: 'manual', headers });
+    for (const path of ['/', '/e/abcd1234', '/r/abcdefghijklmnopqrstu']) {
+      const r = await get(path);
+      assert.equal(r.status, 503, path);
+      assert.match(r.headers.get('X-Robots-Tag'), /noindex/);
+      assert.match(await r.text(), /まだ公開していません/);
+    }
+    const apply = await m.dispatchFetch(`${BASE}/e/abcd1234/apply`, { method: 'POST', body: form({ name: 'x' }), headers: { 'Content-Type': 'application/x-www-form-urlencoded' } });
+    assert.equal(apply.status, 503);
+    assert.match(await (await get('/robots.txt')).text(), /Disallow: \//);
+    assert.equal((await get('/logo-on-navy.svg')).status, 200);
+    assert.equal((await get('/admin/login')).status, 200);
+
+    const login = await m.dispatchFetch(`${BASE}/admin/login`, { method: 'POST', redirect: 'manual', body: form({ password: 'secret-pass' }), headers: { 'Content-Type': 'application/x-www-form-urlencoded' } });
+    const c = login.headers.get('Set-Cookie').split(';')[0];
+    const top = await get('/', { Cookie: c });
+    assert.equal(top.status, 200);
+    assert.match(await top.text(), /ピックルボールのイベント/);
+  } finally {
+    await m.dispose();
+  }
+});
+
+test('SITE_HIDDEN が無ければ誰でも見られる', async () => {
+  const r = await req('/');
+  assert.equal(r.status, 200);
+  assert.equal((await req('/robots.txt')).status, 404);
 });

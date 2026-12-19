@@ -21,11 +21,13 @@
   "send_email": [{ "name": "EMAIL" }],
   // 独自ドメイン
   "routes": [{ "pattern": "events.spolynks.com", "custom_domain": true }],
-  "vars": { "PUBLIC_ORIGIN": "https://events.spolynks.com" },
+  // SITE_HIDDEN が "true" のあいだは非公開（参加者向けのページは「準備中」。主催者はログインすれば見られる）。
+  // 公開するときは "false" にして npm run deploy。
+  "vars": { "PUBLIC_ORIGIN": "https://events.spolynks.com", "SITE_HIDDEN": "true" },
   "keep_vars": true,
   "observability": { "enabled": true }
   // 秘密（ダッシュボードか `wrangler secret put` で設定）:
   //   ADMIN_PASSWORD            主催者画面のパスワード（必須）
   //   TURNSTILE_SECRET_KEY      任意。設定すると申込みフォームでボット確認をする（TURNSTILE_SITE_KEY も設定）
-  // 変数: PUBLIC_ORIGIN（上の vars で設定）、MAIL_ENABLED、MAIL_FROM、MAIL_REPLY_TO、TURNSTILE_SITE_KEY
+  // 変数: PUBLIC_ORIGIN と SITE_HIDDEN（上の vars で設定）、MAIL_ENABLED、MAIL_FROM、MAIL_REPLY_TO、TURNSTILE_SITE_KEY
 }
