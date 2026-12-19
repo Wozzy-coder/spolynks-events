@@ -129,6 +129,51 @@ async function verifyTurnstile(env, f, request) {
   }
 }
 
+/**
+ * 編集画面の保存（主催者画面と、参加者が作ったイベントの管理画面で共通）。
+ * forceFree: 参加者が作ったイベントは Stripe とつなぐまで無料だけにする
+ * 返り値: {}（保存した）/ { error, data }（入力の誤り）
+ */
+async function saveEventForm(env, ctx, base, e, f, { forceFree = false } = {}) {
+  const { data, error } = parseEventForm(f);
+  if (forceFree) data.fee_yen = 0;
+  const img = await readImage(f);
+  const err = error || img.error;
+  if (err) return { error: err, data: { ...e, ...data, id: e.id, image_version: e.image_version } };
+  const { promoted } = await db.updateEvent(env.DB, e.id, data);
+  if (img.bytes) await db.saveImage(env.DB, e.id, img.type, img.bytes);
+  else if (f.get('image_remove') === '1') await db.deleteImage(env.DB, e.id);
+  const fresh = await db.getEvent(env.DB, e.id);
+  notifyPromoted(env, ctx, base, fresh, promoted);
+  if (e.status !== 'cancelled' && data.status === 'cancelled') {
+    for (const r of await db.listRegistrations(env.DB, e.id))
+      if (r.status !== 'cancelled') ctx.waitUntil(sendMail(env, r.email, 'event_cancelled', fresh, r, ''));
+  }
+  return {};
+}
+
+async function registrationsCsv(env, e) {
+  const regs = await db.listRegistrations(env.DB, e.id);
+  const label = { confirmed: '参加確定', waitlisted: 'キャンセル待ち', cancelled: '取り消し' };
+  const lines = [['申込み順', '状態', '名前', 'メール', '電話', '経験', '連絡事項', '申込み日時(UTC)'], ...regs.map((r) => [r.seq, label[r.status], r.name, r.email, r.phone, r.level, r.note, r.created_at])];
+  const csv = '\uFEFF' + lines.map((l) => l.map(csvCell).join(',')).join('\r\n') + '\r\n';
+  return new Response(csv, {
+    headers: { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': `attachment; filename="registrations-${e.id}.csv"`, 'Cache-Control': 'no-store', ...SECURITY_HEADERS },
+  });
+}
+
+/** 主催者（またはイベントを作った人）による申込みの取り消し */
+async function cancelByOrganizer(env, ctx, base, reg) {
+  const e = await db.getEvent(env.DB, reg.event_id);
+  const { changed, promoted } = await db.cancelRegistration(env.DB, reg, 'organizer');
+  if (changed) {
+    ctx.waitUntil(sendMail(env, reg.email, 'cancelled', e, reg, ''));
+    notifyPromoted(env, ctx, base, e, promoted);
+  }
+}
+
+const DELETE_BLOCKED = '参加者（キャンセル待ちを含む）がいるイベントは削除できません。先に状態を「中止」にするか、参加者を取り消してください。';
+
 async function waitlistPosition(env, reg) {
   if (reg.status !== 'waitlisted') return 0;
   const r = await env.DB.prepare(`SELECT COUNT(*) AS n FROM registrations WHERE event_id = ? AND status = 'waitlisted' AND seq <= ?`).bind(reg.event_id, reg.seq).first();
@@ -173,7 +218,9 @@ async function route(request, env, ctx) {
      ただし申込み後のページ（/r/<token>）とキャンセル（/r/<token>/cancel）は、メールのリンクから本人が開くので見せる
      （URL を知る本人だけが開け、検索にも載らない） */
   const ownRegistrationPage =
-    (method === 'GET' && /^\/r\/[a-z0-9]{20,40}$/.test(path)) || ((method === 'GET' || method === 'POST') && /^\/r\/[a-z0-9]{20,40}\/cancel$/.test(path));
+    (method === 'GET' && /^\/r\/[a-z0-9]{20,40}$/.test(path)) ||
+    ((method === 'GET' || method === 'POST') && /^\/r\/[a-z0-9]{20,40}\/cancel$/.test(path)) ||
+    /^\/m\/[a-z0-9]{20,40}(\/|$)/.test(path); // 参加者が作ったイベントの管理（作った人にメールで送るリンク）
   if (env.SITE_HIDDEN === 'true' && path !== '/admin' && !path.startsWith('/admin/') && !ownRegistrationPage) {
     if (path === '/robots.txt') {
       return new Response('User-agent: *\nDisallow: /\n', { headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
@@ -274,6 +321,68 @@ async function route(request, env, ctx) {
   }
 
 
+  /* 参加者が作るイベント。作成は /new、管理は作った人にメールで送るリンク /m/<token> から。
+     参加費は Stripe とつなぐまで無料だけ（画面で変えようとすると Stripe の案内を出す） */
+  if (path === '/new') {
+    const opts = { mapsKey: env.GOOGLE_MAPS_API_KEY || '', host: { turnstileSiteKey: env.TURNSTILE_SITE_KEY || '' } };
+    if (method === 'GET') return html(v.adminEventForm(null, opts));
+    if (method === 'POST') {
+      const f = await request.formData();
+      const { data, error } = parseEventForm(f);
+      data.fee_yen = 0;
+      const hostInfo = { host_name: oneLine(f.get('host_name'), 60), host_email: normEmail(oneLine(f.get('host_email'), 120)) };
+      const img = await readImage(f);
+      let err = error || img.error || '';
+      if (!err && !hostInfo.host_name) err = 'お名前を入れてください。';
+      if (!err && !EMAIL_RE.test(hostInfo.host_email)) err = 'メールアドレスを正しく入れてください。';
+      if (!err && f.get('website')) err = '送信できませんでした。'; // ボット対策
+      if (!err && !(await verifyTurnstile(env, f, request))) err = '確認に失敗しました。もう一度お試しください。';
+      if (err) return html(v.adminEventForm({ ...data, ...hostInfo }, { ...opts, error: err }), 400);
+      const { id, token } = await db.createHostEvent(env.DB, data, hostInfo);
+      if (img.bytes) await db.saveImage(env.DB, id, img.type, img.bytes);
+      const e = await db.getEvent(env.DB, id);
+      const mail = await sendMail(env, hostInfo.host_email, 'event_created', e, { id, name: hostInfo.host_name }, `${base}/m/${token}`);
+      return redirect(`/m/${token}?flash=created&mail=${mail === 'sent' ? 1 : 0}`);
+    }
+  }
+
+  if ((m = path.match(/^\/m\/([a-z0-9]{20,40})(\/edit|\/delete|\/registrations\.csv|\/registrations\/([a-z0-9]{8,20})\/cancel)?$/))) {
+    const token = m[1];
+    const sub = m[2] || '';
+    const e = await db.getEventByHostToken(env.DB, token);
+    if (!e) return notFound();
+    const H = { 'X-Robots-Tag': 'noindex' };
+    const opts = { mapsKey: env.GOOGLE_MAPS_API_KEY || '', host: { token } };
+    if (!sub && method === 'GET') {
+      const key = url.searchParams.get('flash');
+      const flash =
+        key === 'created'
+          ? url.searchParams.get('mail') === '1'
+            ? 'イベントを作りました。管理用のリンクをメールで送りました。'
+            : 'イベントを作りました。このページの URL が管理用のリンクです。ブックマークしておいてください。'
+          : { saved: '保存しました。', cancelled: '申込みを取り消しました。' }[key] || '';
+      return html(v.adminEventPage(e, await db.listRegistrations(env.DB, e.id), { origin: base, flash, host: { token } }), 200, H);
+    }
+    if (!sub && method === 'POST') {
+      const r = await saveEventForm(env, ctx, base, e, await request.formData(), { forceFree: true });
+      if (r.error) return html(v.adminEventForm(r.data, { ...opts, error: r.error }), 400, H);
+      return redirect(`/m/${token}?flash=saved`);
+    }
+    if (sub === '/edit' && method === 'GET') return html(v.adminEventForm(e, opts), 200, H);
+    if (sub === '/delete' && method === 'POST') {
+      if (!(await db.deleteEvent(env.DB, e.id))) return html(v.adminEventForm(e, { ...opts, error: DELETE_BLOCKED }), 409, H);
+      return page(v.messagePage('イベントを削除しました', 'イベントと写真を削除しました。', 200));
+    }
+    if (sub === '/registrations.csv' && method === 'GET') return registrationsCsv(env, e);
+    if (m[3] && method === 'POST') {
+      const reg = await env.DB.prepare('SELECT * FROM registrations WHERE id = ? AND event_id = ?').bind(m[3], e.id).first();
+      if (!reg) return notFound();
+      await cancelByOrganizer(env, ctx, base, reg);
+      return redirect(`/m/${token}?flash=cancelled`);
+    }
+    return notFound();
+  }
+
   /* 主催者 */
   if (path === '/admin/login') {
     if (!env.ADMIN_PASSWORD) return page(v.messagePage('準備中', '主催者のパスワードが設定されていません。', 503));
@@ -317,20 +426,8 @@ async function route(request, env, ctx) {
         return html(v.adminEventPage(e, await db.listRegistrations(env.DB, e.id), { origin: base, flash }), 200, H);
       }
       if (method === 'POST') {
-        const f = await request.formData();
-        const { data, error } = parseEventForm(f);
-        const img = await readImage(f);
-        const err = error || img.error;
-        if (err) return html(v.adminEventForm({ ...data, id: e.id, image_version: e.image_version }, { error: err, mapsKey: env.GOOGLE_MAPS_API_KEY || '' }), 400, H);
-        const { promoted } = await db.updateEvent(env.DB, e.id, data);
-        if (img.bytes) await db.saveImage(env.DB, e.id, img.type, img.bytes);
-        else if (f.get('image_remove') === '1') await db.deleteImage(env.DB, e.id);
-        const fresh = await db.getEvent(env.DB, e.id);
-        notifyPromoted(env, ctx, base, fresh, promoted);
-        if (e.status !== 'cancelled' && data.status === 'cancelled') {
-          for (const r of await db.listRegistrations(env.DB, e.id))
-            if (r.status !== 'cancelled') ctx.waitUntil(sendMail(env, r.email, 'event_cancelled', fresh, r, ''));
-        }
+        const r = await saveEventForm(env, ctx, base, e, await request.formData());
+        if (r.error) return html(v.adminEventForm(r.data, { error: r.error, mapsKey: env.GOOGLE_MAPS_API_KEY || '' }), 400, H);
         return redirect(`/admin/events/${e.id}?flash=saved`);
       }
     }
@@ -338,10 +435,7 @@ async function route(request, env, ctx) {
       const e = await db.getEvent(env.DB, m[1]);
       if (!e) return notFound();
       // 参加者（キャンセル待ちを含む）がいるあいだは消さない。申込みの記録が消え、連絡もできなくなるため
-      if (!(await db.deleteEvent(env.DB, e.id))) {
-        const err = '参加者（キャンセル待ちを含む）がいるイベントは削除できません。先に状態を「中止」にするか、参加者を取り消してください。';
-        return html(v.adminEventForm(e, { error: err, mapsKey: env.GOOGLE_MAPS_API_KEY || '' }), 409, H);
-      }
+      if (!(await db.deleteEvent(env.DB, e.id))) return html(v.adminEventForm(e, { error: DELETE_BLOCKED, mapsKey: env.GOOGLE_MAPS_API_KEY || '' }), 409, H);
       return redirect('/admin?flash=deleted');
     }
     if ((m = path.match(/^\/admin\/events\/([a-z0-9]{4,20})\/edit$/)) && method === 'GET') {
@@ -350,24 +444,12 @@ async function route(request, env, ctx) {
     }
     if ((m = path.match(/^\/admin\/events\/([a-z0-9]{4,20})\/registrations\.csv$/)) && method === 'GET') {
       const e = await db.getEvent(env.DB, m[1]);
-      if (!e) return notFound();
-      const regs = await db.listRegistrations(env.DB, e.id);
-      const label = { confirmed: '参加確定', waitlisted: 'キャンセル待ち', cancelled: '取り消し' };
-      const lines = [['申込み順', '状態', '名前', 'メール', '電話', '経験', '連絡事項', '申込み日時(UTC)'], ...regs.map((r) => [r.seq, label[r.status], r.name, r.email, r.phone, r.level, r.note, r.created_at])];
-      const csv = '\uFEFF' + lines.map((l) => l.map(csvCell).join(',')).join('\r\n') + '\r\n';
-      return new Response(csv, {
-        headers: { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': `attachment; filename="registrations-${e.id}.csv"`, 'Cache-Control': 'no-store', ...SECURITY_HEADERS },
-      });
+      return e ? registrationsCsv(env, e) : notFound();
     }
     if ((m = path.match(/^\/admin\/registrations\/([a-z0-9]{8,20})\/cancel$/)) && method === 'POST') {
       const reg = await env.DB.prepare('SELECT * FROM registrations WHERE id = ?').bind(m[1]).first();
       if (!reg) return notFound();
-      const e = await db.getEvent(env.DB, reg.event_id);
-      const { changed, promoted } = await db.cancelRegistration(env.DB, reg, 'organizer');
-      if (changed) {
-        ctx.waitUntil(sendMail(env, reg.email, 'cancelled', e, reg, ''));
-        notifyPromoted(env, ctx, base, e, promoted);
-      }
+      await cancelByOrganizer(env, ctx, base, reg);
       return redirect(`/admin/events/${reg.event_id}?flash=cancelled`);
     }
     return notFound();

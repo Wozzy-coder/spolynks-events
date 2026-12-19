@@ -478,3 +478,114 @@ test('申込み・キャンセルのページは、同じサイトへの送信�
     assert.match(page, /<meta name="referrer" content="same-origin">/, path);
   }
 });
+
+const HOST_EVENT = { title: 'みんなで練習会', date: '2099-07-01', start_time: '10:00', end_time: '12:00', location: '世田谷公園', capacity: '6', fee_yen: '5000', status: 'open', waitlist_present: '1', waitlist: '1', host_name: '佐藤 花子', host_email: 'Host@Example.com', website: '' };
+
+test('参加者がイベントを作る：参加費は無料だけ、Stripe の案内と準備中のボタンを出す', async () => {
+  const top = await (await req('/')).text();
+  assert.match(top, /<a href="\/new">イベントを作る<\/a>/);
+  const form = await (await req('/new')).text();
+  assert.match(form, /action="\/new"/);
+  assert.match(form, /name="fee_yen" type="number" value="0" readonly/);
+  assert.match(form, /参加費を受け取るには、Stripe アカウントが必要です/);
+  assert.match(form, /Stripe アカウントをつなぐと、参加費をオンラインで受け取れるようになります。売上は、あなたの銀行口座に自動で振り込まれます。/);
+  assert.match(form, /data-stripe>Stripe アカウントを作成<\/button><button type="button" data-stripe>既存のアカウントと接続<\/button>/);
+  assert.match(form, /name="host_email"/);
+  assert.doesNotMatch(form, /\/delete"/);
+
+  // 入力の誤り・ボット対策
+  assert.equal((await post('/new', { ...HOST_EVENT, host_email: 'x' })).status, 400);
+  assert.equal((await post('/new', { ...HOST_EVENT, host_name: '' })).status, 400);
+  assert.equal((await post('/new', { ...HOST_EVENT, website: 'http://spam' })).status, 400);
+  assert.equal((await post('/new', HOST_EVENT, { Origin: 'https://evil.example' })).status, 403);
+
+  // 参加費を送ってきても無料で作る
+  const c = await post('/new', HOST_EVENT);
+  assert.equal(c.status, 303);
+  const loc = c.headers.get('Location');
+  assert.match(loc, /^\/m\/[a-z0-9]{24}\?flash=created&mail=0$/);
+  const token = loc.match(/\/m\/([a-z0-9]+)/)[1];
+  const row = await DB.prepare('SELECT * FROM events WHERE host_token = ?').bind(token).first();
+  assert.equal(row.fee_yen, 0);
+  assert.equal(row.created_by, 'host');
+  assert.equal(row.host_name, '佐藤 花子');
+  assert.equal(row.host_email, 'host@example.com');
+  assert.equal(row.status, 'open');
+
+  const manage = await req(loc);
+  assert.equal(manage.status, 200);
+  assert.match(manage.headers.get('X-Robots-Tag'), /noindex/);
+  const mt = await manage.text();
+  assert.match(mt, /このページの URL が管理用のリンクです/);
+  assert.match(mt, new RegExp(`href="/m/${token}/edit"`));
+  assert.doesNotMatch(mt, /\/admin\//);
+  // すぐ公開される
+  assert.match(await (await req('/')).text(), /みんなで練習会/);
+  // 主催者画面には作成者が出る
+  assert.match(await (await req(`/admin/events/${row.id}`, { headers: { Cookie: cookie } })).text(), /佐藤 花子[\s\S]*host@example\.com（参加者が作成）/);
+});
+
+test('参加者が作ったイベントの管理：編集（無料のまま）・参加者の取り消し・CSV・削除', async () => {
+  const c = await post('/new', { ...HOST_EVENT, title: '管理テスト', host_email: 'h2@example.com' });
+  const token = c.headers.get('Location').match(/\/m\/([a-z0-9]+)/)[1];
+  const { id } = await DB.prepare('SELECT id FROM events WHERE host_token = ?').bind(token).first();
+  assert.equal((await req('/m/abcdefghijklmnopqrstuvwx')).status, 404);
+
+  const edit = await (await req(`/m/${token}/edit`)).text();
+  assert.match(edit, new RegExp(`action="/m/${token}" id="event-form"`));
+  assert.match(edit, new RegExp(`action="/m/${token}/delete" data-confirm=`));
+  assert.match(edit, /name="fee_yen" type="number" value="0" readonly/);
+  assert.doesNotMatch(edit, /name="host_email"/);
+  const s = await post(`/m/${token}`, { ...HOST_EVENT, title: '管理テスト（改）', fee_yen: '3000' });
+  assert.equal(s.status, 303);
+  const after = await DB.prepare('SELECT title, fee_yen FROM events WHERE id = ?').bind(id).first();
+  assert.deepEqual({ ...after }, { title: '管理テスト（改）', fee_yen: 0 });
+
+  // 参加者が申し込む → 作った人の画面に出る → 取り消せる
+  const t = tokenOf(await post(`/e/${id}/apply`, { name: '参加 一郎', email: 'p1@example.com', phone: '090-1234-5678', level: '初級', note: '', website: '' }));
+  assert.match(await (await req(`/m/${token}`)).text(), /参加 一郎/);
+  const csv = await req(`/m/${token}/registrations.csv`);
+  assert.equal(csv.status, 200);
+  assert.match(await csv.text(), /参加 一郎/);
+  const { id: rid } = await DB.prepare('SELECT id FROM registrations WHERE manage_token = ?').bind(t).first();
+  // 別のイベントの申込みは取り消せない
+  const other = await DB.prepare(`SELECT id FROM registrations WHERE event_id <> ? AND status <> 'cancelled' LIMIT 1`).bind(id).first();
+  assert.equal((await post(`/m/${token}/registrations/${other.id}/cancel`, {})).status, 404);
+  // 参加者がいるあいだは消せない
+  assert.equal((await post(`/m/${token}/delete`, {})).status, 409);
+  const cx = await post(`/m/${token}/registrations/${rid}/cancel`, {});
+  assert.equal(cx.headers.get('Location'), `/m/${token}?flash=cancelled`);
+  assert.match(await (await req(`/r/${t}`)).text(), /取り消し済み/);
+
+  const d = await post(`/m/${token}/delete`, {});
+  assert.equal(d.status, 200);
+  assert.match(await d.text(), /イベントを削除しました/);
+  assert.equal((await req(`/m/${token}`)).status, 404);
+  assert.equal(await DB.prepare('SELECT 1 FROM events WHERE id = ?').bind(id).first(), null);
+});
+
+test('非公開中：イベントを作る画面は主催者だけ、作った人の管理画面はメールのリンクから開ける', async () => {
+  const { m, db: d } = await start({ SITE_HIDDEN: 'true' });
+  try {
+    const get = (path) => m.dispatchFetch(BASE + path, { redirect: 'manual' });
+    assert.equal((await get('/new')).status, 503);
+    const send = await m.dispatchFetch(`${BASE}/new`, { method: 'POST', redirect: 'manual', body: form(HOST_EVENT), headers: { 'Content-Type': 'application/x-www-form-urlencoded' } });
+    assert.equal(send.status, 503);
+    const { id } = { id: 'hidden01' };
+    await d.prepare(`INSERT INTO events (id, title, starts_at, capacity, status, created_by, host_name, host_email, host_token) VALUES (?, 'x', '2099-01-01T10:00', 5, 'open', 'host', 'a', 'a@example.com', 'abcdefghijklmnopqrstuvwx')`).bind(id).run();
+    assert.equal((await get('/m/abcdefghijklmnopqrstuvwx')).status, 200);
+    assert.equal((await get('/m/abcdefghijklmnopqrstuvwx/edit')).status, 200);
+  } finally {
+    await m.dispose();
+  }
+});
+
+test('作った人へのメール：「イベントを管理する」だけを出す', async () => {
+  const { buildMail } = await import('../src/mail.js');
+  const ev = { title: '練習会', starts_at: '2099-07-01T10:00', ends_at: '2099-07-01T12:00', venue_name: '世田谷公園', venue_address: '', fee_yen: 0 };
+  const mm = buildMail('event_created', ev, { name: '佐藤 花子' }, 'https://events.spolynks.com/m/tok', 'https://events.spolynks.com');
+  assert.equal(mm.subject, '【Spolynks】イベントを作成しました：練習会');
+  assert.match(mm.html, /href="https:\/\/events\.spolynks\.com\/m\/tok"[^>]*>イベントを管理する</);
+  assert.doesNotMatch(mm.html, /キャンセルする/);
+  assert.match(mm.text, /イベントの管理はこちら：\nhttps:\/\/events\.spolynks\.com\/m\/tok/);
+});

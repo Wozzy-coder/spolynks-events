@@ -23,6 +23,7 @@ const STATUS_TEXT = {
   promoted: 'キャンセル待ちから参加が確定しました',
   cancelled: '申込みを取り消しました',
   event_cancelled: 'イベントが中止になりました',
+  event_created: 'イベントを作成しました',
 };
 
 // 種類ごとの本文（帯の下の一文）
@@ -32,6 +33,7 @@ const LEAD_TEXT = {
   promoted: 'キャンセルが出たため、キャンセル待ちから参加が確定しました。当日お会いできるのを楽しみにしています。',
   cancelled: 'このイベントへの申込みを取り消しました。',
   event_cancelled: '誠に申し訳ありませんが、このイベントは中止になりました。',
+  event_created: '参加者の確認、イベントの編集・削除は「イベントを管理する」からできます。リンクを知っている人は誰でも管理できるので、他の人には教えないでください。',
 };
 
 const C = { navy: '#092742', lime: '#D2FA00', gray: '#6B7C93', line: '#dde3ea', bg: '#FEFFFA' };
@@ -47,6 +49,7 @@ export function buildMail(kind, event, reg, link, base = '') {
   const subject = `【Spolynks】${head}：${event.title}`;
   const place = `${event.venue_name}${event.venue_address ? `（${event.venue_address}）` : ''}`;
   const showLink = kind !== 'cancelled' && kind !== 'event_cancelled' && !!link;
+  const isHost = kind === 'event_created'; // 作った人へ：管理用リンクだけ（キャンセルは出さない）
   const rows = [
     ['イベント', event.title],
     ['日時', fmtRange(event.starts_at, event.ends_at)],
@@ -62,7 +65,8 @@ export function buildMail(kind, event, reg, link, base = '') {
     '',
     ...rows.map(([k, val, note]) => `${k}：${val}${note ? `（${note}）` : ''}`),
     '',
-    ...(showLink ? ['申込み内容の確認はこちら：', link, '', 'キャンセルはこちら：', `${link}/cancel`, ''] : []),
+    ...(showLink && isHost ? ['イベントの管理はこちら：', link, ''] : []),
+    ...(showLink && !isHost ? ['申込み内容の確認はこちら：', link, '', 'キャンセルはこちら：', `${link}/cancel`, ''] : []),
     'このメールは送信専用です。',
     'Spolynks',
   ].join('\n');
@@ -82,11 +86,15 @@ export function buildMail(kind, event, reg, link, base = '') {
   const button = showLink
     ? `<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:24px 0 8px"><tr>
 <td style="background:${C.navy};border:1px solid ${C.navy};border-radius:999px">
-<a href="${esc(link)}" style="display:inline-block;padding:11px 22px;color:#ffffff;font-size:14px;font-weight:700;text-decoration:none;border-radius:999px">申込み内容を見る</a>
-</td><td style="width:10px"></td>
+<a href="${esc(link)}" style="display:inline-block;padding:11px 22px;color:#ffffff;font-size:14px;font-weight:700;text-decoration:none;border-radius:999px">${isHost ? 'イベントを管理する' : '申込み内容を見る'}</a>
+</td>${
+      isHost
+        ? ''
+        : `<td style="width:10px"></td>
 <td style="background:#ffffff;border:1px solid ${C.line};border-radius:999px">
 <a href="${esc(link)}/cancel" style="display:inline-block;padding:11px 22px;color:${C.navy};font-size:14px;font-weight:700;text-decoration:none;border-radius:999px">キャンセルする</a>
-</td></tr></table>`
+</td>`
+    }</tr></table>`
     : '';
 
   const html = `<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(subject)}</title></head>

@@ -127,7 +127,7 @@ export function layout(title, body, { admin = false, extraHead = '' } = {}) {
 <link rel="icon" href="/favicon.svg" type="image/svg+xml"><link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <style>${CSS}</style>${extraHead}</head><body>
 <header class="top"><div class="in"><a href="${admin ? '/admin' : '/'}"><img src="/logo-on-navy.svg" alt="Spolynks"></a>
-<nav>${admin ? '<a href="/">公開ページ</a><a href="/admin/events/new">イベントを作る</a>' : '<a href="/">イベント一覧</a>'}</nav></div></header>
+<nav>${admin ? '<a href="/">公開ページ</a><a href="/admin/events/new">イベントを作る</a>' : '<a href="/">イベント一覧</a><a href="/new">イベントを作る</a>'}</nav></div></header>
 <main>${body}</main>
 <footer>Spolynks</footer></body></html>`;
 }
@@ -400,6 +400,21 @@ const FORM_CSS = `
 .opt input:focus{outline:none;box-shadow:inset 0 -2px 0 var(--lime)}
 .opt input[type=datetime-local]{width:auto;font-size:15px}
 .opt .u{color:var(--gray);font-size:14px;margin-left:-6px}
+.opt input[readonly]{cursor:pointer}
+.opt+.fee-lock,.fee-lock+.opt{border-top:1px solid var(--line)}
+.fee-lock .stripe{display:none;padding:14px 16px 16px;border-top:1px solid var(--line);background:#f7f9fb}
+.fee-lock.show .stripe,.fee-lock:focus-within .stripe{display:block}
+.stripe p{margin:0 0 12px;font-size:14px}
+.stripe .stripe-h{margin:0 0 4px;font-weight:700;font-size:15px}
+.stripe-btns{display:flex;flex-wrap:wrap;gap:8px}
+.stripe-btns button{font-size:14px;padding:10px 18px}
+.stripe .stripe-msg{margin:10px 0 0}
+.fld{display:block;padding:10px 16px}
+.fld+.fld{border-top:1px solid var(--line)}
+.fld>span{display:block;font-size:13px;color:var(--gray);font-weight:700}
+.fld small{display:block;font-weight:400;font-size:12px;line-height:1.4}
+.fld input{width:100%;box-sizing:border-box;border:0;background:transparent;color:var(--navy);font-size:16px;padding:6px 0}
+.fld input:focus{outline:none;box-shadow:inset 0 -2px 0 var(--lime)}
 .sw{position:relative;width:46px;height:28px;flex:none}
 .sw input{position:absolute;inset:0;opacity:0;margin:0;cursor:pointer;width:100%;height:100%}
 .sw span{position:absolute;inset:0;border-radius:999px;background:#d5dce4;transition:.15s;pointer-events:none}
@@ -428,13 +443,29 @@ const FORM_CSS = `
 @media (max-width:560px){.ef-head{grid-template-columns:112px 1fr;gap:14px}.ef-title{font-size:22px}.opt input:not([type=checkbox]){width:8.5em;font-size:15px}.tz{display:none}.when .val input{padding:8px 8px;font-size:15px}.opt.wide{flex-wrap:wrap;padding-bottom:10px}.opt.wide input[type=datetime-local]{width:100%;text-align:left;background:#f2f5f8;border-radius:10px;padding:8px 12px;margin-left:32px}}
 `;
 
-export function adminEventForm(e, { error = '', mapsKey = '' } = {}) {
+/** 参加者が作るイベントで、参加費を変えようとしたときに出す Stripe の案内（ボタンは準備中） */
+const STRIPE_PANEL = `<div class="stripe" id="stripe-note">
+<p class="stripe-h">参加費を受け取るには、Stripe アカウントが必要です</p>
+<p>Stripe アカウントをつなぐと、参加費をオンラインで受け取れるようになります。売上は、あなたの銀行口座に自動で振り込まれます。</p>
+<div class="stripe-btns"><button type="button" class="primary" data-stripe>Stripe アカウントを作成</button><button type="button" data-stripe>既存のアカウントと接続</button></div>
+<p class="muted stripe-msg" hidden data-stripe-msg>Stripe との接続は準備中です。それまでは無料のイベントとして作成できます。</p>
+</div>`;
+
+/**
+ * イベントの作成・編集画面。主催者画面と、参加者が作るイベント（host）で共通。
+ * host: { turnstileSiteKey }（参加者の新規作成）/ { token }（作った人の管理画面）
+ */
+export function adminEventForm(e, { error = '', mapsKey = '', host = null } = {}) {
   const isNew = !e?.id;
+  const t = host?.token ? esc(host.token) : '';
+  const P = host
+    ? { save: isNew ? '/new' : `/m/${t}`, back: isNew ? '/' : `/m/${t}`, del: `/m/${t}/delete` }
+    : { save: isNew ? '/admin/events' : `/admin/events/${esc(e.id)}`, back: isNew ? '/admin' : `/admin/events/${esc(e.id)}`, del: `/admin/events/${esc(e?.id)}/delete` };
   const v = (k, d = '') => esc(e?.[k] ?? d);
   const date = (e?.starts_at || '').slice(0, 10);
   const startT = (e?.starts_at || '').slice(11, 16) || '13:00';
   const endT = (e?.ends_at || '').slice(11, 16) || '15:00';
-  const status = e?.status || 'draft';
+  const status = e?.status || (host ? 'open' : 'draft');
   const statusOpts = [
     ['draft', '下書き'],
     ['open', '受付中'],
@@ -447,8 +478,8 @@ export function adminEventForm(e, { error = '', mapsKey = '' } = {}) {
   const links = mapLinks(loc || '東京');
   const img = e?.id && e?.image_version ? imageUrl(e) : '';
   const body = `<div class="ef">${error ? `<div class="notice err">${esc(error)}</div>` : ''}
-<form method="post" enctype="multipart/form-data" action="${isNew ? '/admin/events' : `/admin/events/${esc(e.id)}`}" id="event-form">
-<div class="ef-top"><a href="${isNew ? '/admin' : `/admin/events/${esc(e.id)}`}">← もどる</a>
+<form method="post" enctype="multipart/form-data" action="${P.save}" id="event-form">
+<div class="ef-top"><a href="${P.back}">← もどる</a>
 <select class="pill st-${status}" name="status" aria-label="公開の状態" data-pill>${statusOpts}</select></div>
 
 <div class="ef-head"><div class="cover-pick${img ? ' has' : ''}" data-cover>
@@ -474,7 +505,7 @@ export function adminEventForm(e, { error = '', mapsKey = '' } = {}) {
 <input type="hidden" name="location_address" value="${v('venue_address')}" data-location-addr>
 <div class="loc-list" id="loc-list" role="listbox" hidden data-location-list></div>
 <div class="map${loc ? ' on' : ''}" data-map>
-<iframe title="地図" loading="lazy" referrerpolicy="no-referrer-when-downgrade" ${loc ? `src="${esc(links.embed)}"` : ''} data-map-frame></iframe>
+<iframe title="地図" loading="lazy" referrerpolicy="${host ? 'strict-origin-when-cross-origin' : 'no-referrer-when-downgrade'}" ${loc ? `src="${esc(links.embed)}"` : ''} data-map-frame></iframe>
 <div class="links"><a class="chip" target="_blank" rel="noopener" href="${esc(links.google)}" data-map-google>Googleマップで確認</a><a class="chip" target="_blank" rel="noopener" href="${esc(links.apple)}" data-map-apple>Appleマップで確認</a></div>
 </div></div>
 
@@ -483,41 +514,64 @@ export function adminEventForm(e, { error = '', mapsKey = '' } = {}) {
 <div class="opts-h">設定</div>
 <div class="box">
 <label class="opt">${ICON.level}<span class="k">対象レベル</span><input name="level" maxlength="40" placeholder="指定なし" list="levels" value="${v('level')}"></label>
-<label class="opt">${ICON.yen}<span class="k">参加費</span><input name="fee_yen" type="number" min="0" max="1000000" step="100" inputmode="numeric" placeholder="0" value="${v('fee_yen', 3000)}"><span class="u">円</span></label>
+${
+  host
+    ? `<div class="fee-lock" data-fee-lock><label class="opt">${ICON.yen}<span class="k">参加費<small>Stripe アカウントをつなぐと有料にできます</small></span><input name="fee_yen" type="number" value="0" readonly aria-describedby="stripe-note" data-fee-input><span class="u">円</span></label>${STRIPE_PANEL}</div>`
+    : `<label class="opt">${ICON.yen}<span class="k">参加費</span><input name="fee_yen" type="number" min="0" max="1000000" step="100" inputmode="numeric" placeholder="0" value="${v('fee_yen', 3000)}"><span class="u">円</span></label>`
+}
 <label class="opt">${ICON.users}<span class="k">定員</span><input name="capacity" type="number" min="1" max="500" required inputmode="numeric" value="${v('capacity', 12)}"><span class="u">名</span></label>
 <label class="opt">${ICON.wait}<span class="k">キャンセル待ち<small>満員のあとも申込みを受け、空きが出たら順に繰り上げ</small></span><span class="sw"><input type="checkbox" name="waitlist" value="1"${e?.waitlist_enabled === 0 ? '' : ' checked'}><span></span></span></label>
 <label class="opt wide">${ICON.stop}<span class="k">申込み締切<small>空欄なら開始時刻まで</small></span><input name="apply_deadline" type="datetime-local" value="${v('apply_deadline')}"></label>
 </div>
 <datalist id="levels"><option value="はじめての方"><option value="初心者〜中級者"><option value="中級者以上"><option value="どなたでも"></datalist>
+${
+  host && isNew
+    ? `<div class="opts-h">あなたの連絡先</div>
+<div class="box">
+<label class="fld"><span>お名前</span><input name="host_name" required maxlength="60" autocomplete="name" value="${v('host_name')}"></label>
+<label class="fld"><span>メールアドレス<small>イベントの管理用リンクを送ります。公開はされません。</small></span><input name="host_email" type="email" required maxlength="120" autocomplete="email" inputmode="email" value="${v('host_email')}"></label>
+</div>
+<div class="hp" aria-hidden="true"><label for="website">website</label><input id="website" name="website" tabindex="-1" autocomplete="off"></div>
+${host.turnstileSiteKey ? `<div class="cf-turnstile" data-sitekey="${esc(host.turnstileSiteKey)}"></div>` : ''}`
+    : ''
+}
 <input type="hidden" name="waitlist_present" value="1">
 <button class="primary submit" type="submit">${isNew ? 'イベントを作成' : '保存する'}</button>
 </form>${
     isNew
       ? ''
-      : `<form method="post" action="/admin/events/${esc(e.id)}/delete" data-confirm="このイベントを削除します。元に戻せません。よろしいですか？"><button class="danger submit" type="submit">削除する</button></form>`
+      : `<form method="post" action="${P.del}" data-confirm="このイベントを削除します。元に戻せません。よろしいですか？"><button class="danger submit" type="submit">削除する</button></form>`
   }</div>`;
-  return layout(isNew ? 'イベントを作る' : 'イベントを編集', body, {
-    admin: true,
-    extraHead: `<style>${FORM_CSS}</style><script src="/admin-form.js" defer></script>`,
+  const turnstile = host?.turnstileSiteKey ? '<script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>' : '';
+  const out = layout(isNew ? 'イベントを作る' : 'イベントを編集', body, {
+    admin: !host,
+    extraHead: `<style>${FORM_CSS}</style><script src="/admin-form.js" defer></script>${turnstile}`,
   });
+  return host?.token ? out.replace('index,follow', 'noindex,nofollow') : out;
 }
 
-export function adminEventPage(e, regs, { origin, flash = '' }) {
+export function adminEventPage(e, regs, { origin, flash = '', host = null }) {
   const active = regs.filter((r) => r.status !== 'cancelled');
+  const t = host?.token ? esc(host.token) : '';
+  const P = host
+    ? { edit: `/m/${t}/edit`, csv: `/m/${t}/registrations.csv`, cancel: (id) => `/m/${t}/registrations/${esc(id)}/cancel` }
+    : { edit: `/admin/events/${esc(e.id)}/edit`, csv: `/admin/events/${esc(e.id)}/registrations.csv`, cancel: (id) => `/admin/registrations/${esc(id)}/cancel` };
   const row = (r, i) => `<tr><td class="c-no">${i + 1}</td><td><span class="badge ${REG_STATUS[r.status][0]}">${REG_STATUS[r.status][1]}</span></td>
 <td class="c-name">${esc(r.name)}</td><td class="c-contact">${esc(r.email)}${r.phone ? `<br>${esc(r.phone)}` : ''}</td><td class="c-level">${esc(r.level)}</td><td class="desc c-note">${esc(r.note)}</td>
-<td class="c-act">${r.status !== 'cancelled' ? `<form class="inline" method="post" action="/admin/registrations/${esc(r.id)}/cancel"><button class="small danger" type="submit">取消</button></form>` : esc(r.cancelled_by === 'organizer' ? '主催者' : '本人')}</td></tr>`;
+<td class="c-act">${r.status !== 'cancelled' ? `<form class="inline" method="post" action="${P.cancel(r.id)}"><button class="small danger" type="submit">取消</button></form>` : esc(r.cancelled_by === 'organizer' ? '主催者' : '本人')}</td></tr>`;
   const publicUrl = `${origin}/e/${e.id}`;
   return layout(
     e.title,
     `${flash ? `<div class="notice ok">${esc(flash)}</div>` : ''}${e.image_version ? `<div class="hero"><img class="cover" src="${esc(imageUrl(e))}" alt=""><div><div>${seatsBadge(e)}</div><h1>${esc(e.title)}</h1></div></div>` : `<div>${seatsBadge(e)}</div><h1>${esc(e.title)}</h1>`}
 <dl class="info"><dt>日時</dt><dd>${esc(fmtRange(e.starts_at, e.ends_at))}</dd><dt>場所</dt><dd>${esc(e.venue_name)}</dd>
 <dt>申込み</dt><dd>確定 ${e.confirmed_count}/${e.capacity}名・キャンセル待ち ${e.waitlisted_count}名</dd>
-<dt>公開URL</dt><dd><a href="/e/${esc(e.id)}" target="_blank">${esc(publicUrl)}</a>${e.status === 'draft' ? '<br><span class="muted">下書きのため、まだ公開されていません</span>' : ''}</dd></dl>
-<p><a class="btn small" href="/admin/events/${esc(e.id)}/edit">編集する</a> <a class="btn small" href="/admin/events/${esc(e.id)}/registrations.csv">参加者をCSVで出す</a></p>
+<dt>公開URL</dt><dd><a href="/e/${esc(e.id)}" target="_blank">${esc(publicUrl)}</a>${e.status === 'draft' ? '<br><span class="muted">下書きのため、まだ公開されていません</span>' : ''}</dd>
+${!host && e.created_by === 'host' ? `<dt>作成者</dt><dd>${esc(e.host_name)}<br><span class="muted">${esc(e.host_email)}（参加者が作成）</span></dd>` : ''}</dl>
+<p><a class="btn small" href="${P.edit}">編集する</a> <a class="btn small" href="${P.csv}">参加者をCSVで出す</a></p>
 <h2>参加者（${active.length}名）</h2>
 <div class="tablewrap"><table class="regs"><thead><tr><th>#</th><th>状態</th><th>名前</th><th>連絡先</th><th>経験</th><th>連絡事項</th><th></th></tr></thead>
-<tbody>${regs.map(row).join('') || '<tr><td colspan="7" class="muted">まだ申込みはありません</td></tr>'}</tbody></table></div>`,
-    { admin: true },
-  );
+<tbody>${regs.map(row).join('') || '<tr><td colspan="7" class="muted">まだ申込みはありません</td></tr>'}</tbody></table></div>
+${host ? '<p class="muted">このページの URL は、イベントの管理用です。知っている人は誰でも編集できるので、他の人には教えないでください。</p>' : ''}`,
+    { admin: !host },
+  ).replace('index,follow', host ? 'noindex,nofollow' : 'index,follow');
 }

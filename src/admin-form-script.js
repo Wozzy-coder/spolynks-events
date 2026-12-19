@@ -1,4 +1,4 @@
-// イベント作成画面の小さな動き（場所を入れると地図を出す、状態の色を変える、削除の前に確かめる）。JS がなくても送信はできる。
+// イベント作成画面の小さな動き（場所を入れると地図を出す、状態の色を変える、削除の前に確かめる、参加費を変えようとしたら Stripe の案内を出す）。JS がなくても送信はできる。
 export const ADMIN_FORM_JS = `(() => {
   document.querySelectorAll('form[data-confirm]').forEach((d) => {
     d.addEventListener('submit', (ev) => { if (!confirm(d.dataset.confirm)) ev.preventDefault(); });
@@ -6,6 +6,15 @@ export const ADMIN_FORM_JS = `(() => {
   const f = document.getElementById('event-form');
   if (!f) return;
   const q = (s) => f.querySelector(s);
+  // 参加者が作るイベント：参加費は無料だけ。変えようとしたら Stripe の案内を出したままにする
+  const lock = q('[data-fee-lock]');
+  if (lock) {
+    const fee = q('[data-fee-input]');
+    const show = () => lock.classList.add('show');
+    ['focus', 'click', 'keydown', 'input', 'wheel'].forEach((t) => fee.addEventListener(t, show));
+    fee.addEventListener('input', () => { fee.value = '0'; });
+    lock.querySelectorAll('[data-stripe]').forEach((b) => b.addEventListener('click', () => { q('[data-stripe-msg]').hidden = false; }));
+  }
   const loc = q('[data-location]'), map = q('[data-map]'), frame = q('[data-map-frame]');
   const g = q('[data-map-google]'), a = q('[data-map-apple]');
   const addr = q('[data-location-addr]'), addrText = q('[data-location-addr-text]'), list = q('[data-location-list]');

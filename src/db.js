@@ -35,6 +35,26 @@ export async function createEvent(db, data) {
   return id;
 }
 
+/** 参加者が作るイベント。管理用リンクのトークンを作って返す */
+export async function createHostEvent(db, data, host) {
+  const id = randomId(8);
+  const token = randomId(24);
+  const cols = EVENT_FIELDS;
+  await db
+    .prepare(
+      `INSERT INTO events (id, ${cols.join(', ')}, created_by, host_name, host_email, host_token)
+       VALUES (?, ${cols.map(() => '?').join(', ')}, 'host', ?, ?, ?)`,
+    )
+    .bind(id, ...cols.map((c) => data[c]), host.host_name, host.host_email, token)
+    .run();
+  return { id, token };
+}
+
+export async function getEventByHostToken(db, token) {
+  if (!token || token.length < 20) return null;
+  return db.prepare(`SELECT e.*, ${COUNTS} FROM events e WHERE e.host_token = ?`).bind(token).first();
+}
+
 export async function updateEvent(db, id, data) {
   const cols = EVENT_FIELDS;
   await db
