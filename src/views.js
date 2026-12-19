@@ -42,6 +42,13 @@ button.small,.btn.small{font-size:13px;padding:6px 14px}
 .notice.ok{background:#f3fcc7}
 .notice.err{background:#fde2e1;color:var(--red)}
 .when-where{margin:10px 0 4px;display:grid;gap:6px}
+.mapbox{margin:18px 0 0}
+.mapbox summary{list-style:none;position:relative;cursor:pointer;border-radius:16px;overflow:hidden;border:1px solid var(--line)}
+.mapbox summary::-webkit-details-marker{display:none}
+.mapbox iframe{display:block;width:100%;height:220px;border:0;pointer-events:none;background:#eef2f6}
+.map-hint{position:absolute;right:10px;bottom:10px;font-size:12px;font-weight:700;background:rgba(255,255,255,.92);padding:4px 10px;border-radius:999px;box-shadow:0 1px 3px rgba(0,0,0,.15)}
+.mapbox[open] .map-hint{display:none}
+.mapbox .place-menu{max-width:none}
 .ww{display:flex;gap:8px;align-items:flex-start}
 .ww>svg{width:18px;height:18px;flex:none;margin-top:4px;fill:none;stroke:var(--gray);stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 .ww details{flex:1;min-width:0}
@@ -206,14 +213,15 @@ ${turnstileSiteKey ? `<div class="f"><div class="cf-turnstile" data-sitekey="${e
   const head = `<div>${seatsBadge(e)}${e.level ? `<span class="badge">${esc(e.level)}</span>` : ''}</div>
 <h1>${esc(e.title)}</h1>
 <div class="when-where"><div class="ww">${LIST_ICON.clock}<span>${esc(fmtRange(e.starts_at, e.ends_at))}</span></div>
-<div class="ww">${LIST_ICON.pin}<details class="place"><summary>${esc(e.venue_name)}${e.venue_address ? `<br><span class="muted">${esc(e.venue_address)}</span>` : ''}</summary>
-<div class="place-menu" aria-label="現在地からの経路を開く"><a target="_blank" rel="noopener" href="${esc(mapLinks(locationQuery(e)).googleRoute)}">Googleマップ</a><a target="_blank" rel="noopener" href="${esc(mapLinks(locationQuery(e)).appleRoute)}">Appleマップ</a></div></details>${e.venue_url ? `<a href="${esc(e.venue_url)}" target="_blank" rel="noopener">会場の情報</a>` : ''}</div></div>`;
+</div>`;
   const body = `${e.image_version ? `<div class="hero"><img class="cover" src="${esc(imageUrl(e))}" alt=""><div>${head}</div></div>` : head}
 <dl class="info">
 <dt>定員</dt><dd>${esc(e.capacity)}名（参加確定 ${esc(e.confirmed_count)}名）</dd>
 <dt>参加費</dt><dd>${esc(yen(e.fee_yen))}<br><span class="muted">${PAY_NOTE}</span></dd>
 ${e.apply_deadline ? `<dt>締切</dt><dd>${esc(fmtDateTime(e.apply_deadline))}</dd>` : ''}
 </dl>
+<details class="mapbox"><summary aria-label="地図アプリで開く"><iframe title="地図" loading="lazy" tabindex="-1" src="${esc(mapLinks(locationQuery(e)).embed)}"></iframe><span class="map-hint">タップして地図アプリで開く</span></summary>
+<div class="place-menu"><a target="_blank" rel="noopener" href="${esc(mapLinks(locationQuery(e)).googleRoute)}">Googleマップ</a><a target="_blank" rel="noopener" href="${esc(mapLinks(locationQuery(e)).appleRoute)}">Appleマップ</a></div></details>
 ${e.description ? `<h2>内容</h2><div class="desc">${esc(e.description)}</div>` : ''}
 ${form}`;
   const extraHead = turnstileSiteKey && !blocker ? '<script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>' : '';
