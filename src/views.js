@@ -185,10 +185,6 @@ export function registrationPage(reg, e, { justApplied = false, justCancelled = 
   if (justApplied && reg.status === 'confirmed') lead = '<div class="notice ok">お申込みありがとうございます。参加が確定しました。</div>';
   if (justApplied && reg.status === 'waitlisted') lead = `<div class="notice">キャンセル待ち（${position}番目）で受け付けました。繰り上がったら参加確定になります。</div>`;
   if (justCancelled) lead = '<div class="notice">申込みを取り消しました。</div>';
-  const bookmark =
-    reg.status !== 'cancelled'
-      ? `<p class="muted">このページのURLで、申込みの確認と取り消しができます。${mailState === 'sent' ? '同じURLをメールでもお送りしました。' : 'ブックマークなどで保存してください。'}</p>`
-      : '';
   const cancelForm =
     reg.status !== 'cancelled' && e.status !== 'cancelled'
       ? `<h2>申込みを取り消す</h2><form method="post" action="/r/${esc(reg.manage_token)}/cancel"><button class="danger" type="submit">取り消す</button></form>`
@@ -201,7 +197,7 @@ export function registrationPage(reg, e, { justApplied = false, justCancelled = 
 <dt>場所</dt><dd>${esc(e.venue_name)}</dd>
 <dt>参加費</dt><dd>${esc(yen(e.fee_yen))}<br><span class="muted">${PAY_NOTE}</span></dd>
 <dt>お名前</dt><dd>${esc(reg.name)}</dd>
-</dl>${bookmark}${cancelForm}`;
+</dl>${cancelForm}`;
   return layout('申込み内容', body, { extraHead: '<meta name="referrer" content="no-referrer">' }).replace('index,follow', 'noindex,nofollow');
 }
 
