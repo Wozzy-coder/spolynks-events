@@ -359,3 +359,40 @@ test('「申し込む」を押してから入力画面に進む。電話番号�
   const row = await DB.prepare('SELECT phone FROM registrations WHERE email = ?').bind('zen@example.com').first();
   assert.equal(row.phone, '090-1234-5678');
 });
+
+test('主催者：イベントの削除（参加者がいるあいだは消さない）', async () => {
+  const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0, 1, 2, 3]);
+  const f = new FormData();
+  for (const [k, val] of Object.entries({ title: '削除テスト', date: '2099-04-01', start_time: '10:00', end_time: '12:00', location: 'テストコート', capacity: '8', fee_yen: '0', status: 'open', waitlist_present: '1', waitlist: '1' })) f.append(k, val);
+  f.append('image', new Blob([png], { type: 'image/png' }), 'a.png');
+  const c = await postMultipart('/admin/events', f);
+  const id = c.headers.get('Location').match(/\/admin\/events\/([a-z0-9]+)/)[1];
+
+  // 編集画面には削除ボタンと確認が出る。新規作成の画面には出ない
+  const edit = await (await req(`/admin/events/${id}/edit`, { headers: { Cookie: cookie } })).text();
+  assert.match(edit, new RegExp(`action="/admin/events/${id}/delete" data-confirm="[^"]+"`));
+  assert.doesNotMatch(await (await req('/admin/events/new', { headers: { Cookie: cookie } })).text(), /\/delete"/);
+
+  // ログインしていなければ消せない
+  assert.equal((await post(`/admin/events/${id}/delete`, {})).status, 303);
+  assert.ok(await DB.prepare('SELECT 1 FROM events WHERE id = ?').bind(id).first());
+
+  // 参加者がいるあいだは消さない
+  const a = await post(`/e/${id}/apply`, { name: '削除 太郎', email: 'del@example.com', phone: '090-1234-5678', level: '初級', note: '', website: '' });
+  assert.equal(a.status, 303);
+  const blocked = await adminPost(`/admin/events/${id}/delete`, {});
+  assert.equal(blocked.status, 409);
+  assert.match(await blocked.text(), /参加者（キャンセル待ちを含む）がいるイベントは削除できません/);
+  assert.ok(await DB.prepare('SELECT 1 FROM events WHERE id = ?').bind(id).first());
+
+  // 取り消したあとなら、写真・申込みといっしょに消える
+  const { id: rid } = await DB.prepare('SELECT id FROM registrations WHERE event_id = ?').bind(id).first();
+  await adminPost(`/admin/registrations/${rid}/cancel`, {});
+  const d = await adminPost(`/admin/events/${id}/delete`, {});
+  assert.equal(d.status, 303);
+  assert.equal(d.headers.get('Location'), '/admin?flash=deleted');
+  assert.match(await (await req('/admin?flash=deleted', { headers: { Cookie: cookie } })).text(), /イベントを削除しました/);
+  for (const t of ['events WHERE id', 'registrations WHERE event_id', 'event_images WHERE event_id'])
+    assert.equal(await DB.prepare(`SELECT 1 FROM ${t} = ?`).bind(id).first(), null, t);
+  assert.equal((await req(`/e/${id}`)).status, 404);
+});

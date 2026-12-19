@@ -137,6 +137,20 @@ export async function cancelRegistration(db, reg, by) {
   return { changed: true, promoted: now.filter((r) => waitIds.has(r.id)) };
 }
 
+/**
+ * イベントを消す（写真と、取り消し済みの申込みもいっしょに消す）。
+ * 取り消していない申込みが1件でもあれば何もせず false を返す。
+ */
+export async function deleteEvent(db, eventId) {
+  const noActive = `NOT EXISTS (SELECT 1 FROM registrations WHERE event_id = ?1 AND status <> 'cancelled')`;
+  const results = await db.batch([
+    db.prepare(`DELETE FROM event_images WHERE event_id = ?1 AND ${noActive}`).bind(eventId),
+    db.prepare(`DELETE FROM registrations WHERE event_id = ?1 AND ${noActive}`).bind(eventId),
+    db.prepare(`DELETE FROM events WHERE id = ?1 AND ${noActive}`).bind(eventId),
+  ]);
+  return results[2].meta.changes > 0;
+}
+
 /* ---------- 写真 ---------- */
 
 export const IMAGE_MAX_BYTES = 1_900_000; // D1 の1値の上限（2MB）より少し下

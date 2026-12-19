@@ -268,7 +268,10 @@ async function route(request, env, ctx) {
     if (!(await isAdmin(request, env))) return redirect('/admin/login');
     const H = { 'X-Robots-Tag': 'noindex' };
 
-    if (path === '/admin' && method === 'GET') return html(v.adminListPage(await db.listAllEvents(env.DB)), 200, H);
+    if (path === '/admin' && method === 'GET') {
+      const flash = { deleted: 'イベントを削除しました。' }[url.searchParams.get('flash')] || '';
+      return html(v.adminListPage(await db.listAllEvents(env.DB), { flash }), 200, H);
+    }
     if (path === '/admin/events/new' && method === 'GET') return html(v.adminEventForm(null, { mapsKey: env.GOOGLE_MAPS_API_KEY || '' }), 200, H);
     if (path === '/admin/events' && method === 'POST') {
       const f = await request.formData();
@@ -304,6 +307,16 @@ async function route(request, env, ctx) {
         }
         return redirect(`/admin/events/${e.id}?flash=saved`);
       }
+    }
+    if ((m = path.match(/^\/admin\/events\/([a-z0-9]{4,20})\/delete$/)) && method === 'POST') {
+      const e = await db.getEvent(env.DB, m[1]);
+      if (!e) return notFound();
+      // 参加者（キャンセル待ちを含む）がいるあいだは消さない。申込みの記録が消え、連絡もできなくなるため
+      if (!(await db.deleteEvent(env.DB, e.id))) {
+        const err = '参加者（キャンセル待ちを含む）がいるイベントは削除できません。先に状態を「中止」にするか、参加者を取り消してください。';
+        return html(v.adminEventForm(e, { error: err, mapsKey: env.GOOGLE_MAPS_API_KEY || '' }), 409, H);
+      }
+      return redirect('/admin?flash=deleted');
     }
     if ((m = path.match(/^\/admin\/events\/([a-z0-9]{4,20})\/edit$/)) && method === 'GET') {
       const e = await db.getEvent(env.DB, m[1]);

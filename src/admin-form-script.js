@@ -1,5 +1,8 @@
-// イベント作成画面の小さな動き（場所を入れると地図を出す、状態の色を変える）。JS がなくても送信はできる。
+// イベント作成画面の小さな動き（場所を入れると地図を出す、状態の色を変える、削除の前に確かめる）。JS がなくても送信はできる。
 export const ADMIN_FORM_JS = `(() => {
+  document.querySelectorAll('form[data-confirm]').forEach((d) => {
+    d.addEventListener('submit', (ev) => { if (!confirm(d.dataset.confirm)) ev.preventDefault(); });
+  });
   const f = document.getElementById('event-form');
   if (!f) return;
   const q = (s) => f.querySelector(s);

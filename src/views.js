@@ -292,7 +292,7 @@ export function adminLoginPage(error = '') {
   );
 }
 
-export function adminListPage(events) {
+export function adminListPage(events, { flash = '' } = {}) {
   const rows = events
     .map(
       (e) => `<a class="card" href="/admin/events/${esc(e.id)}"><div>${seatsBadge(e)}</div><div class="t">${esc(e.title)}</div>
@@ -301,7 +301,7 @@ export function adminListPage(events) {
     .join('');
   return layout(
     'イベント管理',
-    `<h1>イベント管理</h1><p><a class="btn" href="/admin/events/new">イベントを作る</a></p>${rows || '<p class="muted">まだイベントがありません。</p>'}
+    `${flash ? `<div class="notice ok">${esc(flash)}</div>` : ''}<h1>イベント管理</h1><p><a class="btn" href="/admin/events/new">イベントを作る</a></p>${rows || '<p class="muted">まだイベントがありません。</p>'}
 <form method="post" action="/admin/logout" style="margin-top:40px"><button class="small danger" type="submit">ログアウト</button></form>`,
     { admin: true },
   );
@@ -405,6 +405,7 @@ const FORM_CSS = `
 .cover-actions button.danger{padding:4px 10px}
 .cover-pick.has .cover-actions{display:flex}
 .ef .submit{display:block;width:100%;margin-top:24px;padding:15px}
+.ef button.danger.submit{margin-top:12px}
 @media (max-width:560px){.ef-head{grid-template-columns:112px 1fr;gap:14px}.ef-title{font-size:22px}.opt input:not([type=checkbox]){width:8.5em;font-size:15px}.tz{display:none}.when .val input{padding:8px 8px;font-size:15px}.opt.wide{flex-wrap:wrap;padding-bottom:10px}.opt.wide input[type=datetime-local]{width:100%;text-align:left;background:#f2f5f8;border-radius:10px;padding:8px 12px;margin-left:32px}}
 `;
 
@@ -471,7 +472,11 @@ export function adminEventForm(e, { error = '', mapsKey = '' } = {}) {
 <datalist id="levels"><option value="はじめての方"><option value="初心者〜中級者"><option value="中級者以上"><option value="どなたでも"></datalist>
 <input type="hidden" name="waitlist_present" value="1">
 <button class="primary submit" type="submit">${isNew ? 'イベントを作成' : '保存する'}</button>
-</form></div>`;
+</form>${
+    isNew
+      ? ''
+      : `<form method="post" action="/admin/events/${esc(e.id)}/delete" data-confirm="このイベントを削除します。元に戻せません。よろしいですか？"><button class="danger submit" type="submit">削除する</button></form>`
+  }</div>`;
   return layout(isNew ? 'イベントを作る' : 'イベントを編集', body, {
     admin: true,
     extraHead: `<style>${FORM_CSS}</style><script src="/admin-form.js" defer></script>`,
