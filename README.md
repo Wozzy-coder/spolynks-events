@@ -36,7 +36,7 @@ Cloudflare Workers と D1 だけで動きます（画面はサーバーで組み
 - 入力はすべてエスケープ、別サイトからのフォーム送信は拒否、ボット対策（隠し項目、任意で Turnstile）
 - CSV は Excel の数式として解釈されないようにする
 
-**確認メール**：`MAIL_ENABLED=true` と `MAIL_FROM` を設定すると、Cloudflare Email Service で申込み・繰り上げ・取り消し・中止のメールを送る。本番は `wrangler.jsonc` で `Spolynks <noreply@spolynks.com>` から送る設定。返信先を付けるときは `MAIL_REPLY_TO` をダッシュボードで設定。
+**確認メール**：`MAIL_ENABLED=true` と `MAIL_FROM` を設定すると、Cloudflare Email Service で申込み・繰り上げ・取り消し・中止のメールを送る。本番は `wrangler.jsonc` で `Spolynk Spot <noreply@spolynks.com>` から送る設定。返信先を付けるときは `MAIL_REPLY_TO` をダッシュボードで設定。
 
 ## 手元で動かす
 
@@ -63,7 +63,7 @@ npm test                               # miniflare と D1 でのテスト
 3. `ADMIN_PASSWORD` を秘密として設定（ダッシュボードの「設定 → 変数とシークレット」か `npx wrangler secret put ADMIN_PASSWORD`）
 4. `npm run deploy`（または Cloudflare の Workers Builds でこのリポジトリの `main` をつなぐ）
 5. 独自ドメイン `events.spolynks.com` と変数 `PUBLIC_ORIGIN` は `wrangler.jsonc`（`routes` と `vars`）に書いてあり、`npm run deploy` で設定される
-6. メールを送るなら、Email Service で送信元ドメインを設定し、`MAIL_ENABLED=true`、`MAIL_FROM="Spolynks <noreply@spolynks.com>"` を設定
+6. メールを送るなら、Email Service で送信元ドメインを設定し、`MAIL_ENABLED=true`、`MAIL_FROM="Spolynk Spot <noreply@spolynks.com>"` を設定
 
 ## カード払い（Stripe）
 

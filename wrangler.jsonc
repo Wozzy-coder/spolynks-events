@@ -29,7 +29,7 @@
     // 参加者がイベントを作る機能（/new）。"true" で使える。それ以外は「準備中」（登記と Stripe Connect の準備ができたら開ける）
     "HOST_EVENTS_ENABLED": "false",
     "MAIL_ENABLED": "true",
-    "MAIL_FROM": "Spolynks <noreply@spolynks.com>"
+    "MAIL_FROM": "Spolynk Spot <noreply@spolynks.com>"
   },
   "keep_vars": true,
   // 5分ごと：カード払いの支払い期限を過ぎた席を空けて、キャンセル待ちに回す
