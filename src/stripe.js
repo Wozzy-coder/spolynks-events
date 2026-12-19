@@ -35,7 +35,10 @@ async function api(env, method, path, params, idempotencyKey) {
   const r = await fetch(`${API}${path}`, { method, headers, body });
   const data = await r.json().catch(() => ({}));
   if (!r.ok) {
-    const err = new Error(`stripe ${r.status}: ${data?.error?.code || data?.error?.type || 'error'}`);
+    // 理由をログに残す（メールアドレスは伏せる）
+    const e = data?.error || {};
+    const why = String(e.message || '').replace(/[^\s@]+@[^\s@]+/g, '<email>').slice(0, 300);
+    const err = new Error(`stripe ${r.status}: ${e.code || e.type || 'error'}${e.param ? ` param=${e.param}` : ''}${why ? ` ${why}` : ''}`);
     err.status = r.status;
     err.code = data?.error?.code;
     throw err;
