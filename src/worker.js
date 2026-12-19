@@ -6,6 +6,10 @@ import { serveStatic } from './static.js';
 import { EMAIL_RE, normEmail, clean, oneLine, nowJst, isLocalDateTime, safeEqual, hmac, getCookie, csvCell } from './util.js';
 
 const SESSION_COOKIE = 'se_admin';
+// イベントを作った人のブラウザに、管理用リンクのトークンを覚えておく（自分のイベントを開いたとき「管理画面を開く」を出すため）
+const HOST_COOKIE = 'se_hosts';
+const HOST_COOKIE_MAX = 20;
+const PAST_START = '開始日時が過ぎています。これからの日時を選んでください。';
 const SESSION_HOURS = 12;
 
 const SECURITY_HEADERS = {
@@ -41,6 +45,14 @@ async function isAdmin(request, env) {
 }
 function cookie(value, maxAge, secure) {
   return `${SESSION_COOKIE}=${encodeURIComponent(value)}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${maxAge}${secure ? '; Secure' : ''}`;
+}
+
+function hostTokens(request) {
+  return (getCookie(request, HOST_COOKIE) || '').split('.').filter((t) => /^[a-z0-9]{20,40}$/.test(t));
+}
+function rememberHost(request, token, secure) {
+  const list = [token, ...hostTokens(request).filter((t) => t !== token)].slice(0, HOST_COOKIE_MAX);
+  return `${HOST_COOKIE}=${list.join('.')}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${365 * 24 * 3600}${secure ? '; Secure' : ''}`;
 }
 
 /* ---------- 入力の検証 ---------- */
@@ -248,12 +260,19 @@ async function route(request, env, ctx) {
   }
 
   /* 公開ページ */
-  if (path === '/' && method === 'GET') return html(v.publicListPage(await db.listPublicEvents(env.DB), { today: nowJst().slice(0, 10) }));
+  if (path === '/' && method === 'GET') {
+    const mine = new Set(hostTokens(request));
+    return html(v.publicListPage(await db.listPublicEvents(env.DB), { today: nowJst().slice(0, 10), isMine: (e) => !!e.host_token && mine.has(e.host_token) }));
+  }
 
   if ((m = path.match(/^\/e\/([a-z0-9]{4,20})$/)) && method === 'GET') {
     const e = await db.getEvent(env.DB, m[1]);
     if (!e || e.status === 'draft') return notFound();
-    return html(v.eventPage(e, { now: nowJst(), origin: base }));
+    // 主催者（ログイン中）には主催者画面、イベントを作った人には管理画面への入口を出す
+    let manage = null;
+    if (await isAdmin(request, env)) manage = { href: `/admin/events/${e.id}`, label: '主催者画面で開く', text: '主催者としてログインしています。' };
+    else if (e.host_token && hostTokens(request).includes(e.host_token)) manage = { href: `/m/${e.host_token}`, label: '管理画面を開く', text: 'あなたが作ったイベントです。' };
+    return html(v.eventPage(e, { now: nowJst(), origin: base, manage }));
   }
 
   if ((m = path.match(/^\/e\/([a-z0-9]{4,20})\/apply$/)) && method === 'GET') {
@@ -333,6 +352,7 @@ async function route(request, env, ctx) {
       const hostInfo = { host_name: oneLine(f.get('host_name'), 60), host_email: normEmail(oneLine(f.get('host_email'), 120)) };
       const img = await readImage(f);
       let err = error || img.error || '';
+      if (!err && data.starts_at <= nowJst()) err = PAST_START;
       if (!err && !hostInfo.host_name) err = 'お名前を入れてください。';
       if (!err && !EMAIL_RE.test(hostInfo.host_email)) err = 'メールアドレスを正しく入れてください。';
       if (!err && f.get('website')) err = '送信できませんでした。'; // ボット対策
@@ -361,7 +381,10 @@ async function route(request, env, ctx) {
             ? 'イベントを作りました。管理用のリンクをメールで送りました。'
             : 'イベントを作りました。このページの URL が管理用のリンクです。ブックマークしておいてください。'
           : { saved: '保存しました。', cancelled: '申込みを取り消しました。' }[key] || '';
-      return html(v.adminEventPage(e, await db.listRegistrations(env.DB, e.id), { origin: base, flash, host: { token } }), 200, H);
+      return html(v.adminEventPage(e, await db.listRegistrations(env.DB, e.id), { origin: base, flash, host: { token }, now: nowJst() }), 200, {
+        ...H,
+        'Set-Cookie': rememberHost(request, token, secure),
+      });
     }
     if (!sub && method === 'POST') {
       const r = await saveEventForm(env, ctx, base, e, await request.formData(), { forceFree: true });
@@ -412,7 +435,7 @@ async function route(request, env, ctx) {
       const f = await request.formData();
       const { data, error } = parseEventForm(f);
       const img = await readImage(f);
-      const err = error || img.error;
+      const err = error || img.error || (data.starts_at <= nowJst() ? PAST_START : '');
       if (err) return html(v.adminEventForm(data, { error: err, mapsKey: env.GOOGLE_MAPS_API_KEY || '' }), 400, H);
       const id = await db.createEvent(env.DB, data);
       if (img.bytes) await db.saveImage(env.DB, id, img.type, img.bytes);
@@ -423,7 +446,7 @@ async function route(request, env, ctx) {
       if (!e) return notFound();
       if (method === 'GET') {
         const flash = { created: 'イベントを作りました。', saved: '保存しました。', cancelled: '申込みを取り消しました。' }[url.searchParams.get('flash')] || '';
-        return html(v.adminEventPage(e, await db.listRegistrations(env.DB, e.id), { origin: base, flash }), 200, H);
+        return html(v.adminEventPage(e, await db.listRegistrations(env.DB, e.id), { origin: base, flash, now: nowJst() }), 200, H);
       }
       if (method === 'POST') {
         const r = await saveEventForm(env, ctx, base, e, await request.formData());

@@ -162,8 +162,9 @@ test('同時に申し込んでも定員を超えない', async () => {
 });
 
 test('締切を過ぎたら受け付けない', async () => {
-  const c = await adminPost('/admin/events', { ...EVENT, title: '過去', starts_at: '2020-01-01T10:00', ends_at: '' });
+  const c = await adminPost('/admin/events', { ...EVENT, title: '過去' });
   const id = c.headers.get('Location').match(/\/admin\/events\/([a-z0-9]+)/)[1];
+  await DB.prepare(`UPDATE events SET starts_at = '2020-01-01T10:00', ends_at = NULL WHERE id = ?`).bind(id).run();
   const r = await post(`/e/${id}/apply`, { name: 'x', email: 'late@example.com', phone: '090-0000-0000', website: '' });
   assert.equal(r.status, 409);
 });
@@ -588,4 +589,59 @@ test('作った人へのメール：「イベントを管理する」だけを�
   assert.match(mm.html, /href="https:\/\/events\.spolynks\.com\/m\/tok"[^>]*>イベントを管理する</);
   assert.doesNotMatch(mm.html, /キャンセルする/);
   assert.match(mm.text, /イベントの管理はこちら：\nhttps:\/\/events\.spolynks\.com\/m\/tok/);
+});
+
+test('新しく作るときは、開始日時が過ぎていたら止める（主催者画面・参加者の作成とも）', async () => {
+  const past = { ...HOST_EVENT, date: '2020-01-01' };
+  const h = await post('/new', past);
+  assert.equal(h.status, 400);
+  assert.match(await h.text(), /開始日時が過ぎています/);
+  const a = await adminPost('/admin/events', { ...EVENT, starts_at: '2020-01-01T10:00', ends_at: '' });
+  assert.equal(a.status, 400);
+  assert.match(await a.text(), /開始日時が過ぎています/);
+});
+
+test('自分が作ったイベントには管理画面への入口を出す（管理用リンクを開いたブラウザだけ）、主催者には主催者画面への入口', async () => {
+  const c = await post('/new', { ...HOST_EVENT, title: '自分のイベント', host_email: 'mine@example.com' });
+  const loc = c.headers.get('Location');
+  const token = loc.match(/\/m\/([a-z0-9]+)/)[1];
+  const { id } = await DB.prepare('SELECT id FROM events WHERE host_token = ?').bind(token).first();
+
+  // 管理用リンクを開くとブラウザに覚える
+  const mg = await req(loc);
+  const setCookie = mg.headers.get('Set-Cookie');
+  assert.match(setCookie, new RegExp(`^se_hosts=${token}; Path=/; HttpOnly; SameSite=Lax`));
+  const hc = setCookie.split(';')[0];
+
+  // 覚えたブラウザ：詳細に「管理画面を開く」、一覧に「あなたのイベント」
+  const ev = await (await req(`/e/${id}`, { headers: { Cookie: hc } })).text();
+  assert.match(ev, new RegExp(`あなたが作ったイベントです。</span><a class="btn small" href="/m/${token}">管理画面を開く</a>`));
+  const list = await (await req('/', { headers: { Cookie: hc } })).text();
+  assert.match(list, /あなたのイベント<\/span>[\s\S]*?自分のイベント/);
+
+  // ほかの人には出さない（トークンも出さない）
+  const other = await (await req(`/e/${id}`)).text();
+  assert.doesNotMatch(other, /管理画面を開く/);
+  assert.doesNotMatch(other, new RegExp(token));
+  assert.doesNotMatch(await (await req('/')).text(), /あなたのイベント/);
+  assert.doesNotMatch(await (await req('/')).text(), new RegExp(token));
+  // 別のイベントのトークンを持っていても出さない
+  assert.doesNotMatch(await (await req(`/e/${eventId}`, { headers: { Cookie: hc } })).text(), /管理画面を開く/);
+
+  // 主催者（ログイン中）には主催者画面への入口
+  const adm = await (await req(`/e/${id}`, { headers: { Cookie: cookie } })).text();
+  assert.match(adm, new RegExp(`href="/admin/events/${id}">主催者画面で開く</a>`));
+
+  // 2つ目を開くと両方覚える
+  const c2 = await post('/new', { ...HOST_EVENT, title: '自分のイベント2', host_email: 'mine2@example.com' });
+  const t2 = c2.headers.get('Location').match(/\/m\/([a-z0-9]+)/)[1];
+  const sc2 = (await req(`/m/${t2}`, { headers: { Cookie: hc } })).headers.get('Set-Cookie');
+  assert.match(sc2, new RegExp(`^se_hosts=${t2}\\.${token};`));
+});
+
+test('管理ページ：終了したイベントには「一覧には出ていません」と出す', async () => {
+  const c = await post('/new', { ...HOST_EVENT, title: '終わった会', host_email: 'ended@example.com' });
+  const token = c.headers.get('Location').match(/\/m\/([a-z0-9]+)/)[1];
+  await DB.prepare(`UPDATE events SET starts_at = '2020-01-01T10:00', ends_at = '2020-01-01T12:00' WHERE host_token = ?`).bind(token).run();
+  assert.match(await (await req(`/m/${token}`)).text(), /終了したイベントのため、一覧には出ていません/);
 });

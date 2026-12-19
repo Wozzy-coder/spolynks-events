@@ -87,6 +87,8 @@ h2.day span{color:var(--gray);font-weight:400}
 .ev-tags{display:flex;gap:4px;flex:none}
 .ev-tags .badge{margin:0}
 .badge.fee{background:#f3fcc7}
+.badge.mine{background:var(--navy);color:#fff}
+.owner-bar{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;background:#eef2f6;border-radius:12px;padding:10px 14px;margin:0 0 16px;font-size:14px}
 .ev-t{font-weight:800;font-size:17px;line-height:1.35;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 .ev-meta{display:flex;gap:14px;font-size:14px;color:var(--gray);min-width:0;white-space:nowrap}
 .ev-meta span{display:inline-flex;align-items:center;gap:5px;min-width:0}
@@ -168,7 +170,7 @@ function dayHeading(date, today) {
   return `<h2 class="day">${label}<span> / ${wd}</span></h2>`;
 }
 
-export function publicListPage(events, { today = '' } = {}) {
+export function publicListPage(events, { today = '', isMine = () => false } = {}) {
   if (!events.length) return layout('ピックルボールのイベント', '<h1>ピックルボールのイベント</h1><p class="muted">いま募集中のイベントはありません。</p>');
   let html = '', last = '';
   for (const e of events) {
@@ -178,7 +180,7 @@ export function publicListPage(events, { today = '' } = {}) {
     html += `<a class="ev" href="/e/${esc(e.id)}">
 <div class="ev-img">${e.image_version ? `<img src="${esc(imageUrl(e))}" alt="" loading="lazy">` : LIST_ICON.mark}</div>
 <div class="ev-body">
-<div class="ev-top"><span class="ev-lv">${esc(e.level)}</span><span class="ev-tags">${e.fee_yen ? `<span class="badge fee">${esc(yen(e.fee_yen))}</span>` : '<span class="badge fee">無料</span>'}${listBadge(e)}</span></div>
+<div class="ev-top"><span class="ev-lv">${esc(e.level)}</span><span class="ev-tags">${isMine(e) ? '<span class="badge mine">あなたのイベント</span>' : ''}${e.fee_yen ? `<span class="badge fee">${esc(yen(e.fee_yen))}</span>` : '<span class="badge fee">無料</span>'}${listBadge(e)}</span></div>
 <div class="ev-t">${esc(e.title)}</div>
 <div class="ev-meta"><span>${LIST_ICON.clock}${esc(time)}</span><span class="ev-place">${LIST_ICON.pin}<i>${esc(e.venue_name)}</i></span></div>
 </div></a>`;
@@ -196,7 +198,7 @@ export function applyBlocker(e, now) {
   return '';
 }
 
-export function eventPage(e, { now, origin = '' }) {
+export function eventPage(e, { now, origin = '', manage = null }) {
   const blocker = applyBlocker(e, now);
   const full = e.confirmed_count >= e.capacity;
   const cta = blocker
@@ -206,7 +208,10 @@ export function eventPage(e, { now, origin = '' }) {
 <h1>${esc(e.title)}</h1>
 <div class="when-where"><div class="ww">${LIST_ICON.clock}<span>${esc(fmtRange(e.starts_at, e.ends_at))}</span></div></div>
 ${cta}`;
-  const body = `${e.image_version ? `<div class="hero"><img class="cover" src="${esc(imageUrl(e))}" alt=""><div>${head}</div></div>` : head}
+  const owner = manage
+    ? `<div class="owner-bar"><span>${esc(manage.text)}</span><a class="btn small" href="${esc(manage.href)}">${esc(manage.label)}</a></div>`
+    : '';
+  const body = `${owner}${e.image_version ? `<div class="hero"><img class="cover" src="${esc(imageUrl(e))}" alt=""><div>${head}</div></div>` : head}
 <dl class="info">
 <dt>定員</dt><dd>${esc(e.capacity)}名（参加確定 ${esc(e.confirmed_count)}名）</dd>
 <dt>参加費</dt><dd>${esc(yen(e.fee_yen))}<br><span class="muted">${PAY_NOTE}</span></dd>
@@ -550,7 +555,7 @@ ${host.turnstileSiteKey ? `<div class="cf-turnstile" data-sitekey="${esc(host.tu
   return host?.token ? out.replace('index,follow', 'noindex,nofollow') : out;
 }
 
-export function adminEventPage(e, regs, { origin, flash = '', host = null }) {
+export function adminEventPage(e, regs, { origin, flash = '', host = null, now = '' }) {
   const active = regs.filter((r) => r.status !== 'cancelled');
   const t = host?.token ? esc(host.token) : '';
   const P = host
@@ -565,7 +570,13 @@ export function adminEventPage(e, regs, { origin, flash = '', host = null }) {
     `${flash ? `<div class="notice ok">${esc(flash)}</div>` : ''}${e.image_version ? `<div class="hero"><img class="cover" src="${esc(imageUrl(e))}" alt=""><div><div>${seatsBadge(e)}</div><h1>${esc(e.title)}</h1></div></div>` : `<div>${seatsBadge(e)}</div><h1>${esc(e.title)}</h1>`}
 <dl class="info"><dt>日時</dt><dd>${esc(fmtRange(e.starts_at, e.ends_at))}</dd><dt>場所</dt><dd>${esc(e.venue_name)}</dd>
 <dt>申込み</dt><dd>確定 ${e.confirmed_count}/${e.capacity}名・キャンセル待ち ${e.waitlisted_count}名</dd>
-<dt>公開URL</dt><dd><a href="/e/${esc(e.id)}" target="_blank">${esc(publicUrl)}</a>${e.status === 'draft' ? '<br><span class="muted">下書きのため、まだ公開されていません</span>' : ''}</dd>
+<dt>公開URL</dt><dd><a href="/e/${esc(e.id)}" target="_blank">${esc(publicUrl)}</a>${
+       e.status === 'draft'
+         ? '<br><span class="muted">下書きのため、まだ公開されていません</span>'
+         : now && (e.ends_at || e.starts_at) < now
+           ? '<br><span class="muted">終了したイベントのため、一覧には出ていません</span>'
+           : ''
+     }</dd>
 ${!host && e.created_by === 'host' ? `<dt>作成者</dt><dd>${esc(e.host_name)}<br><span class="muted">${esc(e.host_email)}（参加者が作成）</span></dd>` : ''}</dl>
 <p><a class="btn small" href="${P.edit}">編集する</a> <a class="btn small" href="${P.csv}">参加者をCSVで出す</a></p>
 <h2>参加者（${active.length}名）</h2>
