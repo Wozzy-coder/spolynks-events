@@ -457,6 +457,14 @@ export function messagePage(title, text, status = 200) {
   return { html: layout(title, `<h1>${esc(title)}</h1><p>${esc(text)}</p><p><a href="/">イベント一覧へ</a></p>`), status };
 }
 
+/** 参加者がイベントを作る機能（/new）は準備中 */
+export function hostEventsComingSoonPage() {
+  return layout(
+    'イベントを作る',
+    '<h1>イベントを作る</h1><div class="notice">イベントを作る機能は準備中です。使えるようになるまで、もうしばらくお待ちください。</div><p><a href="/">開催予定のイベントを見る</a></p>',
+  );
+}
+
 // 公開前（SITE_HIDDEN）に、主催者以外に見せるページ
 export function hiddenPage() {
   return layout('準備中', '<h1>準備中</h1><p>このサイトはまだ公開していません。公開まで、もうしばらくお待ちください。</p>');

@@ -21,7 +21,7 @@ async function start(bindings = {}) {
     ],
     compatibilityDate: '2026-05-15',
     d1Databases: ['DB'],
-    bindings: { ADMIN_PASSWORD: 'secret-pass', ...bindings },
+    bindings: { ADMIN_PASSWORD: 'secret-pass', HOST_EVENTS_ENABLED: 'true', ...bindings },
   });
   const db = await m.getD1Database('DB');
   for (const name of readdirSync(`${root}migrations`).filter((n) => n.endsWith('.sql')).sort()) {
@@ -719,6 +719,30 @@ test('特定商取引法に基づく表記：どのページからもたどれ�
   const { m } = await start({ CONTACT_EMAIL: 'help@example.com' });
   try {
     assert.match(await (await m.dispatchFetch(`${BASE}/tokushoho`)).text(), /mailto:help@example\.com/);
+  } finally {
+    await m.dispose();
+  }
+});
+
+test('参加者がイベントを作る機能は、HOST_EVENTS_ENABLED が "true" でないあいだ準備中（作ったイベントの管理は使える）', async () => {
+  const { m, db } = await start({ HOST_EVENTS_ENABLED: 'false' });
+  try {
+    const r = (path, init = {}) => m.dispatchFetch(BASE + path, { redirect: 'manual', ...init });
+    const g = await r('/new');
+    assert.equal(g.status, 200);
+    const body = await g.text();
+    assert.match(body, /イベントを作る機能は準備中です/);
+    assert.doesNotMatch(body, /name="host_email"/);
+    const p = await r('/new', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ title: 'x', date: '2099-01-01', start_time: '10:00', location: 'y', capacity: '4', status: 'open', host_name: 'a', host_email: 'a@example.com' }),
+    });
+    assert.equal(p.status, 503);
+    assert.equal((await db.prepare('SELECT COUNT(*) n FROM events').first()).n, 0);
+    // すでに作られたイベントの管理用リンクは開ける
+    await db.prepare(`INSERT INTO events (id, title, starts_at, venue_name, capacity, status, created_by, host_name, host_email, host_token) VALUES ('hostev1', '前からの会', '2099-01-01T10:00', 'コート', 4, 'open', 'host', '幹事', 'h@example.com', 'tok0123456789abcdefghijk')`).run();
+    assert.equal((await r('/m/tok0123456789abcdefghijk')).status, 200);
   } finally {
     await m.dispose();
   }

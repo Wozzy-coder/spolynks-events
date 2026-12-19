@@ -95,7 +95,7 @@ before(async () => {
     ],
     compatibilityDate: '2026-05-15',
     d1Databases: ['DB'],
-    bindings: { ADMIN_PASSWORD: 'secret-pass', STRIPE_SECRET_KEY: 'sk_test_dummy', STRIPE_WEBHOOK_SECRET: WHSEC, PUBLIC_ORIGIN: BASE },
+    bindings: { ADMIN_PASSWORD: 'secret-pass', HOST_EVENTS_ENABLED: 'true', STRIPE_SECRET_KEY: 'sk_test_dummy', STRIPE_WEBHOOK_SECRET: WHSEC, PUBLIC_ORIGIN: BASE },
     outboundService: fakeStripe,
   });
   DB = await mf.getD1Database('DB');

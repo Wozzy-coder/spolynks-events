@@ -704,6 +704,10 @@ async function route(request, env, ctx) {
 
   /* 参加者が作るイベント。作成は /new、管理は作った人にメールで送るリンク /m/<token> から。
      参加費は Stripe とつなぐまで無料だけ（画面で変えようとすると Stripe の案内を出す） */
+  if (path === '/new' && env.HOST_EVENTS_ENABLED !== 'true') {
+    // 準備中（登記が済み、Stripe Connect をつないだら変数 HOST_EVENTS_ENABLED を "true" にして開ける）。作ったイベントの管理（/m/<token>）はそのまま使える
+    if (method === 'GET' || method === 'POST') return html(v.hostEventsComingSoonPage(), method === 'POST' ? 503 : 200);
+  }
   if (path === '/new') {
     const opts = { mapsKey: env.GOOGLE_MAPS_API_KEY || '', host: { turnstileSiteKey: env.TURNSTILE_SITE_KEY || '' } };
     if (method === 'GET') return html(v.adminEventForm(null, opts));
