@@ -395,6 +395,11 @@ async function route(request, env, ctx) {
     });
   }
 
+  if (path === '/tokushoho' && method === 'GET') {
+    const contact = String(env.CONTACT_EMAIL || '').trim();
+    return html(v.tokushohoPage({ contact: EMAIL_RE.test(contact) ? contact : '' }));
+  }
+
   /* 公開ページ */
   if (path === '/' && method === 'GET') {
     const mine = new Set(hostTokens(request));

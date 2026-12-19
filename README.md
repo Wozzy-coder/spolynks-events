@@ -71,6 +71,8 @@ npm test                               # miniflare と D1 でのテスト
 2. Stripe の Webhook に `https://events.spolynks.com/stripe/webhook` を足し、イベント `checkout.session.completed` と `checkout.session.async_payment_succeeded` を選ぶ。表示される署名シークレット（`whsec_…`）を `STRIPE_WEBHOOK_SECRET` として入れる
 3. 本番の鍵に切り替えるときは、本番モードで Webhook を作り直し、2つの秘密を本番の値に差し替える
 
+**特定商取引法に基づく表記**（`/tokushoho`、全ページの下からリンク）：問い合わせ先のメールアドレスは変数 `CONTACT_EMAIL` をダッシュボードで設定する（入れるまでは「準備中」）。法人の登記が済んだら、`src/views.js` の販売事業者を正式な名前に変える。
+
 ## Google の施設候補（任意）
 
 作成画面の「場所を入力」で施設の候補を出すには、Google Maps Platform のキーを使う。

@@ -709,3 +709,17 @@ test('公開範囲：参加者が作るイベントでもプライベートを�
   assert.match(mg, /<dt>公開範囲<\/dt><dd>プライベート/);
   assert.match(await (await req(`/m/${token}/edit`)).text(), /<option value="private" selected>プライベート<\/option>/);
 });
+
+test('特定商取引法に基づく表記：どのページからもたどれる。問い合わせ先は変数から', async () => {
+  assert.match(await (await req('/')).text(), /href="\/tokushoho"/);
+  const t = await (await req('/tokushoho')).text();
+  assert.match(t, /<dt>販売事業者<\/dt><dd>Wozzy<\/dd>/);
+  assert.match(t, /請求があった場合には、遅滞なく開示します/);
+  assert.match(t, /<dt>メールアドレス<\/dt><dd>準備中<\/dd>/);
+  const { m } = await start({ CONTACT_EMAIL: 'help@example.com' });
+  try {
+    assert.match(await (await m.dispatchFetch(`${BASE}/tokushoho`)).text(), /mailto:help@example\.com/);
+  } finally {
+    await m.dispose();
+  }
+});

@@ -138,6 +138,12 @@ th{color:var(--gray);font-weight:400}
 }
 .inline{display:inline}
 footer{max-width:760px;margin:0 auto;padding:0 20px 40px;color:var(--gray);font-size:12px}
+footer a{color:var(--gray);margin-left:16px}
+dl.info.legal{grid-template-columns:1fr;gap:2px 0}
+dl.info.legal dt{font-weight:700}
+dl.info.legal dd{margin:0 0 14px}
+dl.info.legal dd ul{margin:0 0 6px;padding-left:1.2em}
+@media (min-width:640px){dl.info.legal{grid-template-columns:11em 1fr;gap:12px 16px}dl.info.legal dd{margin:0}}
 @media (max-width:560px){.row{grid-template-columns:1fr}dl.info{grid-template-columns:5em 1fr}}
 `;
 
@@ -151,7 +157,7 @@ export function layout(title, body, { admin = false, extraHead = '' } = {}) {
 <header class="top"><div class="in"><a href="${admin ? '/admin' : '/'}"><img src="/logo-on-navy.svg" alt="Spolynks"></a>
 <nav>${admin ? '<a href="/">公開ページ</a><a href="/admin/events/new">イベントを作る</a>' : '<a href="/">イベント一覧</a><a href="/new">イベントを作る</a>'}</nav></div></header>
 <main>${body}</main>
-<footer>Spolynks</footer></body></html>`;
+<footer>Spolynks<a href="/tokushoho">特定商取引法に基づく表記</a></footer></body></html>`;
 }
 
 function seatsBadge(e) {
@@ -363,6 +369,39 @@ export function deleteConfirmPage(e, { action, back, admin = false, error = '' }
 <form method="post" action="${esc(action)}"><input type="hidden" name="confirm" value="yes"><button class="danger" type="submit">削除する</button></form>
 <p style="margin-top:16px"><a href="${esc(back)}">やめる</a></p>`;
   return layout('イベントの削除', body, { admin }).replace('index,follow', 'noindex,nofollow');
+}
+
+/** 特定商取引法に基づく表記。contact は問い合わせ先のメールアドレス（変数 CONTACT_EMAIL） */
+export function tokushohoPage({ contact = '' } = {}) {
+  const ON_REQUEST = '請求があった場合には、遅滞なく開示します';
+  const rows = [
+    ['販売事業者', 'Wozzy'],
+    ['運営統括責任者', '魚島 琉生'],
+    ['所在地', ON_REQUEST],
+    ['電話番号', ON_REQUEST],
+    ['メールアドレス', contact ? `<a href="mailto:${esc(contact)}">${esc(contact)}</a>` : '準備中', true],
+    ['販売価格', '各イベントのページに表示する参加費（税込）'],
+    ['参加費以外に必要な料金', '会場までの交通費、インターネットの通信料などは、お客様のご負担となります'],
+    ['お支払い方法', 'クレジットカード（Stripe）'],
+    ['お支払いの時期', 'お申込みのとき（キャンセル待ちの場合は、繰り上がったとき）'],
+    ['サービスの提供時期', '各イベントのページに記載の日時'],
+    ['お申込みの有効期限', 'お申込みから35分以内（キャンセル待ちから繰り上がった場合は12時間以内）にお支払いがない場合、お申込みは取り消されます'],
+    [
+      'キャンセル・返金',
+      `<ul>
+<li>開催日の3日前 23:59 まで：全額返金</li>
+<li>開催日の前日 23:59 まで：50%返金</li>
+<li>開催日の当日のキャンセル・連絡なしの欠席：返金なし</li>
+<li>お客様のご都合による返金は、お支払い額から決済手数料（3.6%）を差し引いた額をもとに計算します</li>
+<li>主催者の都合でイベントを中止した場合：全額返金</li>
+</ul>キャンセルは、お申込みの確認メールの「キャンセルする」からできます。返金はお支払いに使ったカードに行います。カード会社によって、反映まで数日かかることがあります。`,
+      true,
+    ],
+  ];
+  return layout(
+    '特定商取引法に基づく表記',
+    `<h1>特定商取引法に基づく表記</h1><dl class="info legal">${rows.map(([k, v, raw]) => `<dt>${esc(k)}</dt><dd>${raw ? v : esc(v)}</dd>`).join('')}</dl>`,
+  );
 }
 
 export function messagePage(title, text, status = 200) {
