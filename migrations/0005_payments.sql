@@ -4,6 +4,7 @@
 ALTER TABLE registrations ADD COLUMN pay_state TEXT CHECK (pay_state IN ('unpaid','paid','refunded'));
 ALTER TABLE registrations ADD COLUMN amount_yen INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE registrations ADD COLUMN refund_yen INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE registrations ADD COLUMN fee_yen INTEGER NOT NULL DEFAULT 0;      -- Stripe の決済手数料（参加者が取り消したときは返金額から引く）
 ALTER TABLE registrations ADD COLUMN hold_until TEXT;
 ALTER TABLE registrations ADD COLUMN stripe_session_id TEXT;
 ALTER TABLE registrations ADD COLUMN stripe_payment_intent TEXT;

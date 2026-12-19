@@ -196,6 +196,11 @@ export async function markPaid(db, regId, { sessionId, paymentIntent, amount }) 
   return r.meta.changes > 0;
 }
 
+/** 決済手数料を記録する */
+export async function setFee(db, regId, fee) {
+  await db.prepare(`UPDATE registrations SET fee_yen = ?2 WHERE id = ?1`).bind(regId, fee).run();
+}
+
 /** 返金を記録する（refund_yen は返した合計） */
 export async function markRefunded(db, regId, total) {
   await db.prepare(`UPDATE registrations SET pay_state = 'refunded', refund_yen = ?2 WHERE id = ?1`).bind(regId, total).run();

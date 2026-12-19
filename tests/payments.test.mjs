@@ -46,6 +46,12 @@ async function fakeStripe(request) {
     const s = stripe.sessions.get(m[1]);
     return s ? json(s) : json({ error: { code: 'resource_missing' } }, 404);
   }
+  if ((m = url.pathname.match(/^\/v1\/payment_intents\/([^/]+)$/))) {
+    const s = [...stripe.sessions.values()].find((x) => x.payment_intent === m[1]);
+    if (!s) return json({ error: { code: 'resource_missing' } }, 404);
+    assert.equal(url.searchParams.get('expand[]'), 'latest_charge.balance_transaction');
+    return json({ id: m[1], latest_charge: { balance_transaction: { fee: Math.round(s.amount_total * 0.036) } } });
+  }
   if (url.pathname === '/v1/refunds' && request.method === 'POST') {
     stripe.refunds.push({ ...Object.fromEntries(params), key: request.headers.get('Idempotency-Key') });
     return json({ id: `re_${stripe.refunds.length}`, status: 'succeeded' });
@@ -121,6 +127,8 @@ test('有料イベント：申し込むと席を取って Stripe の支払い画
   assert.match(page, /カードでお支払いいただきます/);
   assert.match(page, /キャンセル規定/);
   assert.match(page, /1月14日\(水\) 23:59 まで（開催日の3日前）：全額返金/);
+  assert.match(page, /1月16日\(金\) 23:59 まで（開催日の前日）：50%返金/);
+  assert.match(page, /開催日の当日（1月17日\(土\)）・連絡なしの欠席：返金なし/);
   assert.match(await (await req(`/e/${paidEvent}/apply`)).text(), /お支払いへ進む/);
 
   const a = await apply(paidEvent, '支払 一郎', 'pay1@example.com');
@@ -173,16 +181,16 @@ test('Webhook：署名がないものは受けない。支払いが済んだら�
   assert.match(await (await req(`/admin/events/${paidEvent}/registrations.csv`, { headers: { Cookie: cookie } })).text(), /支払い済み,3000/);
 });
 
-test('参加者のキャンセル（3日前まで）：全額返金して、キャンセル待ちを支払い待ちで繰り上げる', async () => {
+test('参加者のキャンセル（3日前まで）：手数料を引いて全額返金し、キャンセル待ちを支払い待ちで繰り上げる', async () => {
   const ra = await regByEmail('pay1@example.com');
   const conf = await (await req(`/r/${ra.manage_token}/cancel`)).text();
-  assert.match(conf, /3,000円<\/b>（全額）/);
+  assert.match(conf, /2,892円<\/b><br><span class="muted">お支払い 3,000円 から決済手数料 108円 を引いた額の100%/);
   const c = await post(`/r/${ra.manage_token}/cancel`, {});
   assert.equal(c.status, 303);
   const rf = stripe.refunds.at(-1);
-  assert.deepEqual([rf.payment_intent, rf.amount, rf.key], [ra.stripe_payment_intent, '3000', `refund-${ra.id}-3000`]);
+  assert.deepEqual([rf.payment_intent, rf.amount, rf.key], [ra.stripe_payment_intent, '2892', `refund-${ra.id}-2892`]);
   const after = await regByEmail('pay1@example.com');
-  assert.deepEqual([after.status, after.pay_state, after.refund_yen], ['cancelled', 'refunded', 3000]);
+  assert.deepEqual([after.status, after.pay_state, after.refund_yen, after.fee_yen], ['cancelled', 'refunded', 2892, 108]);
 
   const rb = await regByEmail('pay2@example.com');
   assert.deepEqual([rb.status, rb.pay_state], ['confirmed', 'unpaid']);
@@ -247,17 +255,17 @@ test('主催者が取り消したら全額返金。イベントを中止した�
   assert.deepEqual([after.pay_state, after.refund_yen], ['refunded', 3000]);
 });
 
-test('2日前からのキャンセルは50%返金', async () => {
+test('前日までのキャンセルは手数料を引いた額の50%を返金', async () => {
   const soon = await createEvent({ title: '直前テスト', date: jstDate(1), start_time: '23:30', end_time: '23:50', capacity: '5' });
   await apply(soon, '直前 五郎', 'pay5@example.com');
   const r5 = await regByEmail('pay5@example.com');
   await webhook({ type: 'checkout.session.completed', data: { object: payOnStripe(r5.stripe_session_id) } });
   const conf = await (await req(`/r/${r5.manage_token}/cancel`)).text();
-  assert.match(conf, /1,500円<\/b>（お支払い 3,000円 の50%）/);
+  assert.match(conf, /1,446円<\/b><br><span class="muted">お支払い 3,000円 から決済手数料 108円 を引いた額の50%/);
   await post(`/r/${r5.manage_token}/cancel`, {});
-  assert.equal(stripe.refunds.at(-1).amount, '1500');
+  assert.equal(stripe.refunds.at(-1).amount, '1446');
   const after = await regByEmail('pay5@example.com');
-  assert.deepEqual([after.status, after.pay_state, after.refund_yen], ['cancelled', 'refunded', 1500]);
+  assert.deepEqual([after.status, after.pay_state, after.refund_yen], ['cancelled', 'refunded', 1446]);
 });
 
 test('支払い前のキャンセルは料金なし。無料イベントは支払いなし', async () => {
@@ -287,8 +295,22 @@ test('支払い画面で払った直後に取り消したら、払ったこと�
   assert.equal(c.headers.get('Location'), `/r/${r8.manage_token}/cancel`);
   const now = await regByEmail('pay8@example.com');
   assert.deepEqual([now.status, now.pay_state], ['confirmed', 'paid']);
-  assert.match(await (await req(`/r/${r8.manage_token}/cancel`)).text(), /3,000円<\/b>（全額）/);
+  assert.match(await (await req(`/r/${r8.manage_token}/cancel`)).text(), /2,892円<\/b>/);
   await post(`/r/${r8.manage_token}/cancel`, {});
   const done = await regByEmail('pay8@example.com');
-  assert.deepEqual([done.status, done.pay_state, done.refund_yen], ['cancelled', 'refunded', 3000]);
+  assert.deepEqual([done.status, done.pay_state, done.refund_yen], ['cancelled', 'refunded', 2892]);
+});
+
+test('キャンセル規定の境目（日本時間）', async () => {
+  const { refundRate, refundAmount } = await import('../src/stripe.js');
+  const e = { starts_at: '2027-01-03T10:00' };
+  assert.equal(refundRate(e, '2026-12-31T23:59'), 100);
+  assert.equal(refundRate(e, '2027-01-01T00:00'), 50);
+  assert.equal(refundRate(e, '2027-01-02T23:59'), 50);
+  assert.equal(refundRate(e, '2027-01-03T00:00'), 0);
+  assert.equal(refundRate(e, '2027-01-03T09:59'), 0);
+  assert.equal(refundAmount(3000, 108, 100), 2892);
+  assert.equal(refundAmount(3000, 108, 50), 1446);
+  assert.equal(refundAmount(3000, 108, 0), 0);
+  assert.equal(refundAmount(0, 0, 100), 0);
 });

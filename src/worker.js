@@ -261,6 +261,8 @@ async function finishPaid(env, ctx, base, session) {
     const reg = await db.getRegistration(env.DB, regId);
     const e = await db.getEvent(env.DB, reg.event_id);
     ctx.waitUntil(sendMail(env, reg.email, 'confirmed', e, reg, `${base}/r/${reg.manage_token}`));
+    // 決済手数料を覚えておく（取り消したときの返金額に使う。取れなければ取り消しのときにもう一度取りに行く）
+    ctx.waitUntil(pay.getFee(env, pi).then((fee) => fee && db.setFee(env.DB, regId, fee)));
     return;
   }
   const reg = await db.getRegistration(env.DB, regId);
@@ -498,11 +500,17 @@ async function route(request, env, ctx) {
     if (reg.status === 'cancelled') why = 'この申込みは取り消し済みです。';
     else if (e.status === 'cancelled') why = 'このイベントは中止になりました。';
     else if (e.starts_at <= nowJst()) why = '開始時刻を過ぎたため、ここからは取り消せません。主催者にご連絡ください。';
-    // 支払い済みなら、キャンセル規定にそって返す額
+    // 支払い済みなら、キャンセル規定にそって返す額（決済手数料は参加者の負担）
     const paid = reg.pay_state === 'paid' ? reg.amount_yen : 0;
     const rate = paid ? pay.refundRate(e, nowJst()) : 0;
-    const refundYen = pay.refundAmount(paid, rate);
-    const refundInfo = paid ? { paid, rate, amount: refundYen } : null;
+    let fee = 0;
+    if (paid) {
+      fee = reg.fee_yen || (await pay.getFee(env, reg.stripe_payment_intent));
+      if (fee && !reg.fee_yen) await db.setFee(env.DB, reg.id, fee);
+      if (!fee) fee = pay.estimateFee(paid);
+    }
+    const refundYen = pay.refundAmount(paid, fee, rate);
+    const refundInfo = paid ? { paid, fee, rate, amount: refundYen } : null;
     if (why) return html(v.cancelConfirmPage(reg, withPay(env, e), { error: why }), method === 'POST' ? 409 : 200, H);
     if (method === 'GET') return html(v.cancelConfirmPage(reg, withPay(env, e), { refund: refundInfo }), 200, H);
     let after = reg;

@@ -62,6 +62,20 @@ export function createCheckout(env, base, e, reg, expiresAt) {
 
 export const getSession = (env, id) => api(env, 'GET', `/checkout/sessions/${encodeURIComponent(id)}`);
 
+export const FEE_RATE_FALLBACK = 0.036; // 手数料が Stripe から取れないときの見込み（国内カード 3.6%）
+
+/** 支払いにかかった Stripe の決済手数料（円）。取れなければ null */
+export async function getFee(env, paymentIntent) {
+  if (!paymentIntent) return null;
+  try {
+    const pi = await api(env, 'GET', `/payment_intents/${encodeURIComponent(paymentIntent)}?expand%5B%5D=latest_charge.balance_transaction`);
+    const fee = pi?.latest_charge?.balance_transaction?.fee;
+    return Number.isInteger(fee) ? fee : null;
+  } catch {
+    return null;
+  }
+}
+
 /** 開いている支払い画面を閉じる。閉じられなかったら（支払い済みなど）そのときの Session を返す */
 export async function expireSession(env, id) {
   try {
@@ -116,23 +130,30 @@ function addDays(date, n) {
 
 /** 全額返金の締切（開催日の3日前 23:59、日本時間 'YYYY-MM-DDTHH:MM'） */
 export const fullRefundUntil = (e) => `${addDays(e.starts_at.slice(0, 10), -3)}T23:59`;
+/** 50%返金の締切（開催日の前日 23:59） */
+export const halfRefundUntil = (e) => `${addDays(e.starts_at.slice(0, 10), -1)}T23:59`;
 
-/** 参加者が今キャンセルしたときの返金の割合（%）。開始後はオンラインで取り消せないので 0 */
+/** 参加者が今キャンセルしたときの返金の割合（%）。開催日の当日は 0 */
 export function refundRate(e, now) {
   if (now <= fullRefundUntil(e)) return 100;
-  if (now < e.starts_at) return 50;
+  if (now <= halfRefundUntil(e)) return 50;
   return 0;
 }
 
-/** 返金額（円未満は切り捨て） */
-export const refundAmount = (paid, rate) => Math.floor((Number(paid) * rate) / 100);
+/** 参加者が取り消したときの返金額：お支払い額から決済手数料を引いた額 × 割合（円未満は切り捨て） */
+export const refundAmount = (paid, fee, rate) => Math.max(0, Math.floor(((Number(paid) - Number(fee || 0)) * rate) / 100));
+
+/** 手数料の見込み（Stripe から取れないとき） */
+export const estimateFee = (paid) => Math.ceil(Number(paid) * FEE_RATE_FALLBACK);
 
 /** 画面とメールに出すキャンセル規定（このイベントの日付入り） */
 export function policyLines(e) {
+  const md = (v) => fmtDateTime(v).replace(/ \d\d:\d\d$/, '');
   return [
     `${fmtDateTime(fullRefundUntil(e))} まで（開催日の3日前）：全額返金`,
-    `それ以降、開始まで：50%返金`,
-    `連絡なしの欠席：返金なし`,
+    `${fmtDateTime(halfRefundUntil(e))} まで（開催日の前日）：50%返金`,
+    `開催日の当日（${md(e.starts_at)}）・連絡なしの欠席：返金なし`,
+    `参加者の都合による返金は、決済手数料（3.6%）を差し引いた額で計算します`,
     `主催者の都合で中止した場合：全額返金`,
   ];
 }

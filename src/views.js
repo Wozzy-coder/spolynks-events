@@ -331,7 +331,9 @@ export function cancelConfirmPage(reg, e, { error = '', refund = null } = {}) {
 <dt>お名前</dt><dd>${esc(reg.name)}</dd>
 ${
   refund
-    ? `<dt>返金</dt><dd><b>${esc(yen(refund.amount))}</b>${refund.rate === 100 ? '（全額）' : `（お支払い ${esc(yen(refund.paid))} の${refund.rate}%）`}<br><span class="muted">カード会社によって、返金が反映されるまで数日かかることがあります</span></dd>`
+    ? refund.rate === 0
+      ? '<dt>返金</dt><dd><b>返金なし</b><br><span class="muted">開催日の当日のキャンセルのため</span></dd>'
+      : `<dt>返金</dt><dd><b>${esc(yen(refund.amount))}</b><br><span class="muted">お支払い ${esc(yen(refund.paid))} から決済手数料 ${esc(yen(refund.fee))} を引いた額の${refund.rate}%。カード会社によって、反映まで数日かかることがあります</span></dd>`
     : reg.pay_state === 'unpaid'
       ? '<dt>料金</dt><dd>お支払い前のため、かかりません</dd>'
       : ''
