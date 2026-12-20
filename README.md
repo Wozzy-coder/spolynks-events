@@ -50,7 +50,7 @@ npm test                               # miniflare と D1 でのテスト
 
 ## 公開
 
-本番は `https://events.spolynks.com`（D1 はアジア（APAC）に置いた）。
+本番は `https://spot.spolynks.com`（D1 はアジア（APAC）に置いた）。前のアドレス `events.spolynks.com` は、ページを開くと spot の同じページへ転送する（変数 `REDIRECT_HOSTS`。送ったメールのリンクや、Stripe の Webhook の切り替え前もそのまま動く）。
 
 **公開中**（2026-12-19 から）。非公開に戻すときは `wrangler.jsonc` の変数 `SITE_HIDDEN` を `"true"` にして `npm run deploy`。`"true"` のあいだは、参加者向けのページ（一覧・イベント・申込み）は「準備中」と出し、検索にも載せない。申込み後のページ（`/r/<token>`）とキャンセル（`/r/<token>/cancel`）だけは、メールのリンクから本人が開けるよう見せる。主催者は `/admin` でログインすれば、参加者向けのページもふだんどおり見られる。
 
@@ -62,7 +62,7 @@ npm test                               # miniflare と D1 でのテスト
 2. `npm run db:migrate:remote`
 3. `ADMIN_PASSWORD` を秘密として設定（ダッシュボードの「設定 → 変数とシークレット」か `npx wrangler secret put ADMIN_PASSWORD`）
 4. `npm run deploy`（または Cloudflare の Workers Builds でこのリポジトリの `main` をつなぐ）
-5. 独自ドメイン `events.spolynks.com` と変数 `PUBLIC_ORIGIN` は `wrangler.jsonc`（`routes` と `vars`）に書いてあり、`npm run deploy` で設定される
+5. 独自ドメイン `spot.spolynks.com`（と転送用の `events.spolynks.com`）と変数 `PUBLIC_ORIGIN` は `wrangler.jsonc`（`routes` と `vars`）に書いてあり、`npm run deploy` で設定される
 6. メールを送るなら、Email Service で送信元ドメインを設定し、`MAIL_ENABLED=true`、`MAIL_FROM="Spolynk Spot <noreply@spolynks.com>"` を設定
 
 ## カード払い（Stripe）
@@ -77,7 +77,7 @@ npm test                               # miniflare と D1 でのテスト
 
 設定：
 1. Stripe の「シークレットキー」（試すときはテスト用の `sk_test_…`）を、Cloudflare の Worker（spolynks-events）→ 設定 → 変数とシークレットに `STRIPE_SECRET_KEY`（種類：シークレット）として入れる
-2. Stripe の Webhook に `https://events.spolynks.com/stripe/webhook` を足し、イベント `checkout.session.completed` と `checkout.session.async_payment_succeeded` を選ぶ（承認制の仮押さえも `checkout.session.completed` で届く）。表示される署名シークレット（`whsec_…`）を `STRIPE_WEBHOOK_SECRET` として入れる
+2. Stripe の Webhook に `https://spot.spolynks.com/stripe/webhook` を足し、イベント `checkout.session.completed` と `checkout.session.async_payment_succeeded` を選ぶ（承認制の仮押さえも `checkout.session.completed` で届く）。表示される署名シークレット（`whsec_…`）を `STRIPE_WEBHOOK_SECRET` として入れる
 3. 本番の鍵に切り替えるときは、本番モードで Webhook を作り直し、2つの秘密を本番の値に差し替える
 
 **特定商取引法に基づく表記**（`/tokushoho`、全ページの下からリンク）：問い合わせ先のメールアドレスは変数 `CONTACT_EMAIL` をダッシュボードで設定する（入れるまでは「準備中」）。販売事業者は「Wozzy」とだけ書く（「株式会社」は付けない）。
@@ -89,7 +89,7 @@ npm test                               # miniflare と D1 でのテスト
 1. Google Cloud でプロジェクトを作り、請求先（クレジットカード）を登録する
 2. 「Maps JavaScript API」と「Places API (New)」を有効にする
 3. 「認証情報」で API キーを作り、制限をかける
-   - アプリケーションの制限：ウェブサイト → `https://events.spolynks.com/*`（手元で試すなら `http://localhost:8787/*` も）
+   - アプリケーションの制限：ウェブサイト → `https://spot.spolynks.com/*`（手元で試すなら `http://localhost:8787/*` も）
    - API の制限：Maps JavaScript API と Places API (New) だけ
 4. Cloudflare の Worker（spolynks-events）の変数に `GOOGLE_MAPS_API_KEY` として入れる（またはダッシュボードで設定）
 

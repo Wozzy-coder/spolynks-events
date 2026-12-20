@@ -448,6 +448,16 @@ const ACTION_FLASH = { cancel: 'cancelled', approve: 'approved', decline: 'decli
 const ACTION_FAILED = { cancel: '取り消せませんでした', approve: '承認できませんでした', decline: '見送れませんでした' };
 const FLASH = { saved: '保存しました。', cancelled: '申込みを取り消しました。', approved: '承認しました。', declined: '見送りました。' };
 
+/** 前のアドレスからの GET/HEAD なら、転送先の URL。そうでなければ null */
+function redirectTarget(env, url, method) {
+  if (method !== 'GET' && method !== 'HEAD') return null;
+  const hosts = String(env.REDIRECT_HOSTS || '').split(',').map((h) => h.trim().toLowerCase()).filter(Boolean);
+  if (!hosts.includes(url.hostname.toLowerCase()) || !env.PUBLIC_ORIGIN) return null;
+  const to = new URL(String(env.PUBLIC_ORIGIN));
+  if (to.hostname === url.hostname) return null;
+  return `${to.origin}${url.pathname}${url.search}`;
+}
+
 /* ---------- ルーティング ---------- */
 
 export default {
@@ -472,6 +482,10 @@ async function route(request, env, ctx) {
   const base = origin(env, url);
   const secure = url.protocol === 'https:';
   let m;
+
+  // 前のアドレス（REDIRECT_HOSTS）で開かれたら、今のアドレスの同じページへ転送する。POST などはそのまま受ける
+  const movedTo = redirectTarget(env, url, method);
+  if (movedTo) return new Response(null, { status: 301, headers: { Location: movedTo, 'Cache-Control': 'public, max-age=3600' } });
 
   const file = serveStatic(path, method);
   if (file) return file;

@@ -19,12 +19,17 @@
   ],
   // 確認メール（Cloudflare Email Service）。MAIL_ENABLED を "true" にし、MAIL_FROM を設定すると送る。
   "send_email": [{ "name": "EMAIL" }],
-  // 独自ドメイン
-  "routes": [{ "pattern": "events.spolynks.com", "custom_domain": true }],
+  // 独自ドメイン。spot.spolynks.com が本番。events.spolynks.com は前のアドレス（送ったメールのリンクなど）で、REDIRECT_HOSTS で spot へ転送する
+  "routes": [
+    { "pattern": "spot.spolynks.com", "custom_domain": true },
+    { "pattern": "events.spolynks.com", "custom_domain": true }
+  ],
   // SITE_HIDDEN が "true" のあいだは非公開（参加者向けのページは「準備中」。主催者はログインすれば見られる）。
   // 公開するときは "false" にして npm run deploy。
   "vars": {
-    "PUBLIC_ORIGIN": "https://events.spolynks.com",
+    "PUBLIC_ORIGIN": "https://spot.spolynks.com",
+    // 前のアドレス（カンマ区切り）。ページを開いたら PUBLIC_ORIGIN の同じパスへ転送する（POST は転送せずそのまま受ける：Stripe の Webhook や開いたままのフォームのため）
+    "REDIRECT_HOSTS": "events.spolynks.com",
     "SITE_HIDDEN": "false",
     // 参加者がイベントを作る機能（/new）。"true" で使える。それ以外は「準備中」（登記と Stripe Connect の準備ができたら開ける）
     "HOST_EVENTS_ENABLED": "false",
@@ -40,5 +45,5 @@
   //   TURNSTILE_SECRET_KEY      任意。設定すると申込みフォームでボット確認をする（TURNSTILE_SITE_KEY も設定）
   //   STRIPE_SECRET_KEY         任意。設定すると Spolynk Spot 主催の有料イベントでカード払い（Stripe Checkout）を受ける
   //   STRIPE_WEBHOOK_SECRET     STRIPE_SECRET_KEY を使うときは必須。Stripe の Webhook（/stripe/webhook）の署名シークレット
-  // 変数: PUBLIC_ORIGIN、SITE_HIDDEN、HOST_EVENTS_ENABLED、MAIL_ENABLED、MAIL_FROM（上の vars で設定）、GOOGLE_MAPS_API_KEY（作成画面の施設候補。リファラー制限つきのブラウザ用キー）、MAIL_REPLY_TO（ダッシュボードで設定）、CONTACT_EMAIL（特定商取引法の表記に出す問い合わせ先。ダッシュボードで設定）、TURNSTILE_SITE_KEY
+  // 変数: PUBLIC_ORIGIN、REDIRECT_HOSTS、SITE_HIDDEN、HOST_EVENTS_ENABLED、MAIL_ENABLED、MAIL_FROM（上の vars で設定）、GOOGLE_MAPS_API_KEY（作成画面の施設候補。リファラー制限つきのブラウザ用キー）、MAIL_REPLY_TO（ダッシュボードで設定）、CONTACT_EMAIL（特定商取引法の表記に出す問い合わせ先。ダッシュボードで設定）、TURNSTILE_SITE_KEY
 }

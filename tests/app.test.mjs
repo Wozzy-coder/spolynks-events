@@ -432,20 +432,20 @@ test('確認メール：帯つきの見た目、値はエスケープ、取り�
   const { buildMail } = await import('../src/mail.js');
   const ev = { title: '<b>テスト</b>', starts_at: '2099-12-25T13:00', ends_at: '2099-12-25T15:00', venue_name: '東京都世田谷区', venue_address: '', fee_yen: 3000 };
   const reg = { name: '山田 "太郎"' };
-  const m = buildMail('confirmed', ev, reg, 'https://events.spolynks.com/r/abc', 'https://events.spolynks.com');
+  const m = buildMail('confirmed', ev, reg, 'https://spot.spolynks.com/r/abc', 'https://spot.spolynks.com');
   assert.equal(m.subject, '【Spolynk Spot】参加が確定しました：<b>テスト</b>');
   assert.match(m.html, />Spolynk Spot<\/span>/);
   assert.doesNotMatch(m.html, /logo-on-navy/);
   assert.match(m.html, /background:#D2FA00[^>]*>参加が確定しました</);
-  assert.match(m.html, /href="https:\/\/events\.spolynks\.com\/r\/abc"[^>]*>申込み内容を見る</);
+  assert.match(m.html, /href="https:\/\/spot\.spolynks\.com\/r\/abc"[^>]*>申込み内容を見る</);
   assert.match(m.html, /&lt;b&gt;テスト&lt;\/b&gt;/);
   assert.doesNotMatch(m.html, /<b>テスト/);
   assert.match(m.html, /山田 &quot;太郎&quot; 様/);
-  assert.match(m.text, /申込み内容の確認はこちら：\nhttps:\/\/events\.spolynks\.com\/r\/abc/);
-  assert.match(m.html, /href="https:\/\/events\.spolynks\.com\/r\/abc\/cancel"[^>]*>キャンセルする</);
-  assert.match(m.text, /キャンセルはこちら：\nhttps:\/\/events\.spolynks\.com\/r\/abc\/cancel/);
+  assert.match(m.text, /申込み内容の確認はこちら：\nhttps:\/\/spot\.spolynks\.com\/r\/abc/);
+  assert.match(m.html, /href="https:\/\/spot\.spolynks\.com\/r\/abc\/cancel"[^>]*>キャンセルする</);
+  assert.match(m.text, /キャンセルはこちら：\nhttps:\/\/spot\.spolynks\.com\/r\/abc\/cancel/);
   for (const kind of ['cancelled', 'event_cancelled']) {
-    const c = buildMail(kind, ev, reg, 'https://events.spolynks.com/r/abc', 'https://events.spolynks.com');
+    const c = buildMail(kind, ev, reg, 'https://spot.spolynks.com/r/abc', 'https://spot.spolynks.com');
     assert.doesNotMatch(c.html, /\/r\/abc/);
     assert.doesNotMatch(c.text, /\/r\/abc/);
   }
@@ -602,11 +602,11 @@ test('非公開中：イベントを作る画面は主催者だけ、作った�
 test('作った人へのメール：「イベントを管理する」だけを出す', async () => {
   const { buildMail } = await import('../src/mail.js');
   const ev = { title: '練習会', starts_at: '2099-07-01T10:00', ends_at: '2099-07-01T12:00', venue_name: '世田谷公園', venue_address: '', fee_yen: 0 };
-  const mm = buildMail('event_created', ev, { name: '佐藤 花子' }, 'https://events.spolynks.com/m/tok', 'https://events.spolynks.com');
+  const mm = buildMail('event_created', ev, { name: '佐藤 花子' }, 'https://spot.spolynks.com/m/tok', 'https://spot.spolynks.com');
   assert.equal(mm.subject, '【Spolynk Spot】イベントを作成しました：練習会');
-  assert.match(mm.html, /href="https:\/\/events\.spolynks\.com\/m\/tok"[^>]*>イベントを管理する</);
+  assert.match(mm.html, /href="https:\/\/spot\.spolynks\.com\/m\/tok"[^>]*>イベントを管理する</);
   assert.doesNotMatch(mm.html, /キャンセルする/);
-  assert.match(mm.text, /イベントの管理はこちら：\nhttps:\/\/events\.spolynks\.com\/m\/tok/);
+  assert.match(mm.text, /イベントの管理はこちら：\nhttps:\/\/spot\.spolynks\.com\/m\/tok/);
 });
 
 test('新しく作るときは、開始日時が過ぎていたら止める（主催者画面・参加者の作成とも）', async () => {
@@ -744,6 +744,23 @@ test('参加者がイベントを作る機能は、HOST_EVENTS_ENABLED が "true
     // すでに作られたイベントの管理用リンクは開ける
     await db.prepare(`INSERT INTO events (id, title, starts_at, venue_name, capacity, status, created_by, host_name, host_email, host_token) VALUES ('hostev1', '前からの会', '2099-01-01T10:00', 'コート', 4, 'open', 'host', '幹事', 'h@example.com', 'tok0123456789abcdefghijk')`).run();
     assert.equal((await r('/m/tok0123456789abcdefghijk')).status, 200);
+  } finally {
+    await m.dispose();
+  }
+});
+
+test('前のアドレス（REDIRECT_HOSTS）で開いたら、今のアドレスの同じページへ転送する。POST はそのまま受ける', async () => {
+  const { m } = await start({ PUBLIC_ORIGIN: 'https://spot.spolynks.com', REDIRECT_HOSTS: 'events.spolynks.com' });
+  try {
+    const r = await m.dispatchFetch('https://events.spolynks.com/r/abcdefghijklmnopqrstuvwx?paid=1&session_id=cs_1', { redirect: 'manual' });
+    assert.equal(r.status, 301);
+    assert.equal(r.headers.get('Location'), 'https://spot.spolynks.com/r/abcdefghijklmnopqrstuvwx?paid=1&session_id=cs_1');
+    assert.equal((await m.dispatchFetch('https://events.spolynks.com/', { redirect: 'manual' })).headers.get('Location'), 'https://spot.spolynks.com/');
+    // 今のアドレスはそのまま
+    assert.equal((await m.dispatchFetch('https://spot.spolynks.com/', { redirect: 'manual' })).status, 200);
+    // POST（Stripe の Webhook など）は転送しない
+    const w = await m.dispatchFetch('https://events.spolynks.com/stripe/webhook', { method: 'POST', body: '{}', redirect: 'manual' });
+    assert.notEqual(w.status, 301);
   } finally {
     await m.dispose();
   }
