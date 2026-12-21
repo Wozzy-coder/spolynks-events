@@ -283,6 +283,19 @@ test('新しい作成画面：日付＋時刻、場所1つ、キャンセル待�
   assert.equal(bad.status, 400);
 });
 
+test('作成画面のスクリプトは中身ごとの印つきで読み込み、足りない欄はサーバーでもまとめて知らせる', async () => {
+  const page = await (await req('/admin/events/new', { headers: { Cookie: cookie } })).text();
+  const v = page.match(/<script src="\/admin-form\.js\?v=([a-z0-9]+)" defer><\/script>/)[1];
+  const now = await req(`/admin-form.js?v=${v}`);
+  assert.equal(now.headers.get('Cache-Control'), 'public, max-age=31536000, immutable');
+  assert.match(await now.text(), /noValidate/);
+  assert.equal((await req('/admin-form.js?v=old')).headers.get('Cache-Control'), 'no-cache');
+  assert.equal((await req('/admin-form.js')).headers.get('Cache-Control'), 'no-cache');
+  const bad = await adminPost('/admin/events', { fee_yen: '3000', start_time: '10:00', waitlist_present: '1' });
+  assert.equal(bad.status, 400);
+  assert.match(await bad.text(), /次の欄を入れてください：イベント名・日付・場所・定員/);
+});
+
 test('作成画面：対象レベルと時刻は選択式（15分ごと）、下のボタンで下書き／受付中を決める', async () => {
   const page = await (await req('/admin/events/new', { headers: { Cookie: cookie } })).text();
   assert.match(page, /<select name="level"[^>]*><option value="" selected>指定なし<\/option><option>初めての方<\/option><option>初心者〜中級者<\/option><option>中級者以上<\/option><option>どなたでも<\/option><\/select>/);

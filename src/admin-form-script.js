@@ -1,6 +1,13 @@
 // イベント作成画面の小さな動き（場所を入れると地図を出す、状態の色を変える、参加費を変えようとしたら Stripe の案内を出す）。JS がなくても送信はできる。
 import { ONSITE_MAX_EXTRA } from './stripe.js';
 
+/** 中身から作る短い印。画面は /admin-form.js?v=この印 で読み込むので、中身が変わればブラウザに残った古いものは使われない */
+const hash = (s) => {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 0x01000193);
+  return (h >>> 0).toString(36);
+};
+
 export const ADMIN_FORM_JS = `(() => {
   const f = document.getElementById('event-form');
   if (!f) return;
@@ -193,3 +200,5 @@ export const ADMIN_FORM_JS = `(() => {
     }
   });
 })();`;
+
+export const ADMIN_FORM_VERSION = hash(ADMIN_FORM_JS);

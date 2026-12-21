@@ -102,7 +102,14 @@ function parseEventForm(f) {
   const saveAs = f.get('save_as');
   if (saveAs === 'draft' || saveAs === 'open') data.status = saveAs;
   let error = '';
-  if (!data.title) error = 'タイトルを入れてください。';
+  // 足りない必須の欄は、まとめて知らせる
+  const missing = [
+    !data.title && 'イベント名',
+    !(f.has('date') ? s('date', 10) : data.starts_at) && '日付',
+    !data.venue_name && '場所',
+    !String(f.get('capacity') ?? '').trim() && '定員',
+  ].filter(Boolean);
+  if (missing.length) error = `次の欄を入れてください：${missing.join('・')}`;
   else if (!isLocalDateTime(data.starts_at)) error = '開始日時を入れてください。';
   else if (data.ends_at && (!isLocalDateTime(data.ends_at) || data.ends_at <= data.starts_at)) error = '終了は開始より後にしてください。';
   else if (data.apply_deadline && (!isLocalDateTime(data.apply_deadline) || data.apply_deadline > data.starts_at)) error = '申込み締切は開始より前にしてください。';
@@ -501,7 +508,7 @@ async function route(request, env, ctx) {
   const movedTo = redirectTarget(env, url, method);
   if (movedTo) return new Response(null, { status: 301, headers: { Location: movedTo, 'Cache-Control': 'public, max-age=3600' } });
 
-  const file = serveStatic(path, method);
+  const file = serveStatic(path, method, url.search);
   if (file) return file;
 
   if (method === 'POST') {

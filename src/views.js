@@ -1,5 +1,6 @@
 // 画面（サーバーで HTML を組み立てる。JS なしで動く）
 import { policyLines, onsiteAllowed, payMode, ONSITE_MAX_EXTRA } from './stripe.js';
+import { ADMIN_FORM_VERSION } from './admin-form-script.js';
 import { esc, fmtRange, fmtDateTime, yen, nowJst, SERVICE_NAME } from './util.js';
 
 /** UTC の ISO 時刻 → 日本時間 'YYYY-MM-DDTHH:MM' */
@@ -955,7 +956,7 @@ ${
   const turnstile = host?.turnstileSiteKey ? '<script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>' : '';
   const out = layout(isNew ? 'イベントを作る' : 'イベントを編集', body, {
     admin: !host,
-    extraHead: `<style>${FORM_CSS}</style><script src="/admin-form.js" defer></script>${turnstile}`,
+    extraHead: `<style>${FORM_CSS}</style><script src="/admin-form.js?v=${ADMIN_FORM_VERSION}" defer></script>${turnstile}`,
   });
   return host?.token ? out.replace('index,follow', 'noindex,nofollow') : out;
 }
