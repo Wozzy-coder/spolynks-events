@@ -112,6 +112,8 @@ function parseEventForm(f) {
   else if (!Number.isInteger(data.fee_yen) || data.fee_yen < 0) error = '参加費は0以上の数で入れてください。';
   else if (payMode === 'both' && !(data.fee_yen > 0)) error = 'オンライン決済の参加費を入れてください（無料なら支払い方法を「オンライン決済のみ」にして0円）。';
   else if (data.onsite_enabled && !(Number.isInteger(data.onsite_fee_yen) && data.onsite_fee_yen > 0)) error = '現地払いの参加費を入れてください（無料なら支払い方法を「オンライン決済のみ」にして0円）。';
+  else if (payMode === 'both' && (data.onsite_fee_yen < data.fee_yen || data.onsite_fee_yen > data.fee_yen + pay.ONSITE_MAX_EXTRA))
+    error = `現地払いの参加費は、オンライン決済と同じ金額から${pay.ONSITE_MAX_EXTRA}円高いまでの範囲で入れてください（${data.fee_yen.toLocaleString('ja-JP')}〜${(data.fee_yen + pay.ONSITE_MAX_EXTRA).toLocaleString('ja-JP')}円）。`;
   else if (!['draft', 'open', 'closed', 'cancelled'].includes(data.status)) error = '状態が正しくありません。';
   else if (data.venue_url && !/^https?:\/\//.test(data.venue_url)) error = '会場のURLは http:// か https:// で始めてください。';
   if (!Number.isInteger(data.onsite_fee_yen) || data.onsite_fee_yen < 0) data.onsite_fee_yen = 0;

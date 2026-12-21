@@ -13,6 +13,8 @@ export const needsPayment = (env, e) => stripeOn(env) && e.created_by !== 'host'
 
 /** 現地払いを選べるか（Spolynk Spot 主催の有料イベントで、主催者がオンにしたとき） */
 export const onsiteAllowed = (e) => !!e.onsite_enabled && e.created_by !== 'host' && (Number(e.fee_yen) > 0 || Number(e.onsite_fee_yen) > 0);
+/** 「オンライン決済と現地払い」のとき、現地払いはオンライン決済と同じ金額から、この額まで高くできる */
+export const ONSITE_MAX_EXTRA = 500;
 /** 支払い方法：online（オンライン決済のみ。0円なら無料）／both（オンライン決済と現地払い）／onsite（現地払いのみ） */
 export const payMode = (e) => (!e?.onsite_enabled ? 'online' : Number(e.fee_yen) > 0 ? 'both' : 'onsite');
 

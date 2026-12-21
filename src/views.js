@@ -1,5 +1,5 @@
 // 画面（サーバーで HTML を組み立てる。JS なしで動く）
-import { policyLines, onsiteAllowed, payMode } from './stripe.js';
+import { policyLines, onsiteAllowed, payMode, ONSITE_MAX_EXTRA } from './stripe.js';
 import { esc, fmtRange, fmtDateTime, yen, nowJst, SERVICE_NAME } from './util.js';
 
 /** UTC の ISO 時刻 → 日本時間 'YYYY-MM-DDTHH:MM' */
@@ -789,7 +789,7 @@ function settingsHelp(host) {
       ? ['参加費', 'いまは無料だけです。Stripe アカウントをつなぐと有料にできます。']
       : [
           '支払い方法',
-          'オンライン決済のみ：申込みのときにカードで払います（参加費0円なら無料のイベント）。オンライン決済と現地払い：参加者が申込みのときにどちらで払うか選べます。金額は別々に決められます。現地払いのみ：当日、会場で払います。オンライン決済はありません。',
+          `オンライン決済のみ：申込みのときにカードで払います（参加費0円なら無料のイベント）。オンライン決済と現地払い：参加者が申込みのときにどちらで払うか選べます。現地払いは、オンライン決済と同じ金額から${ONSITE_MAX_EXTRA}円高いまでにできます。現地払いのみ：当日、会場で払います。オンライン決済はありません。`,
         ],
     ...(host ? [] : [['参加費', '支払い方法に合わせて金額を入れます。']]),
     ['定員', '定員に達したら満員です。'],

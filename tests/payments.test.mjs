@@ -561,6 +561,12 @@ test('現地払い：オフのイベントや無料のイベントでは選べ�
   const bad = await adminPost('/admin/events', { ...EVENT_FORM, fee_yen: '0', pay_mode: 'both', onsite_fee_yen: '1000' });
   assert.equal(bad.status, 400);
   assert.match(await bad.text(), /オンライン決済の参加費を入れてください/);
+  // 現地払いはオンライン決済と同じ金額から500円高いまで
+  for (const [onsite, ok] of [['2900', false], ['3000', true], ['3500', true], ['3600', false]]) {
+    const r = await adminPost('/admin/events', { ...EVENT_FORM, pay_mode: 'both', fee_yen: '3000', onsite_fee_yen: onsite });
+    assert.equal(r.status, ok ? 303 : 400, `現地払い ${onsite}円`);
+    if (!ok) assert.match(await r.text(), /現地払いの参加費は、オンライン決済と同じ金額から500円高いまでの範囲で入れてください（3,000〜3,500円）/);
+  }
   const bad2 = await adminPost('/admin/events', { ...EVENT_FORM, pay_mode: 'onsite', onsite_fee_yen: '0' });
   assert.equal(bad2.status, 400);
   assert.match(await bad2.text(), /現地払いの参加費を入れてください/);

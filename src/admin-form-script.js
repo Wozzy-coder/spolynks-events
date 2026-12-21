@@ -1,4 +1,6 @@
 // イベント作成画面の小さな動き（場所を入れると地図を出す、状態の色を変える、参加費を変えようとしたら Stripe の案内を出す）。JS がなくても送信はできる。
+import { ONSITE_MAX_EXTRA } from './stripe.js';
+
 export const ADMIN_FORM_JS = `(() => {
   const f = document.getElementById('event-form');
   if (!f) return;
@@ -141,10 +143,19 @@ export const ADMIN_FORM_JS = `(() => {
   // 支払い方法：選んだ方法の金額の欄だけを CSS で出す。出てきた欄が空（0）なら、もう一方の金額を入れておく
   const mode = q('[data-paymode]'), fee = q('[name=fee_yen]'), onsiteFee = q('[name=onsite_fee_yen]');
   if (mode && fee && onsiteFee) mode.addEventListener('change', () => {
-    const empty = (el) => !(Number(el.value) > 0);
     if (mode.value !== 'online' && empty(onsiteFee) && !empty(fee)) onsiteFee.value = fee.value;
     if (mode.value !== 'onsite' && empty(fee) && !empty(onsiteFee)) fee.value = onsiteFee.value;
+    clamp();
   });
+  // 「オンライン決済と現地払い」：現地払いはオンライン決済と同じ〜ONSITE_MAX_EXTRA 円高いまで（サーバーでも確かめる）
+  const clamp = () => {
+    if (!mode || mode.value !== 'both' || empty(fee) || onsiteFee.value === '') return;
+    const f = Number(fee.value), o = Number(onsiteFee.value);
+    if (o < f) onsiteFee.value = f;
+    else if (o > f + ${ONSITE_MAX_EXTRA}) onsiteFee.value = f + ${ONSITE_MAX_EXTRA};
+  };
+  const empty = (el) => !(Number(el.value) > 0);
+  if (mode && fee && onsiteFee) { fee.addEventListener('change', clamp); onsiteFee.addEventListener('change', clamp); }
   const pill = q('[data-pill]');
   if (pill) pill.addEventListener('change', () => { pill.className = 'pill st-' + pill.value; });
   const st = q('[name=start_time]'), en = q('[name=end_time]');
