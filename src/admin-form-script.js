@@ -5,13 +5,35 @@ export const ADMIN_FORM_JS = `(() => {
   const f = document.getElementById('event-form');
   if (!f) return;
   const q = (s) => f.querySelector(s);
-  // 参加者が作るイベント：参加費は無料だけ。変えようとしたら Stripe の案内を出したままにする
+  // 入力の順番は自由。欄で Enter を押しても送信しない（スマホのキーボードの「開く」「改行」も）。キーボードを閉じるだけ
+  f.addEventListener('keydown', (ev) => {
+    const el = ev.target;
+    if (ev.key === 'Enter' && el.tagName === 'INPUT' && !['submit', 'button', 'checkbox', 'radio', 'file'].includes(el.type) && !ev.defaultPrevented) { ev.preventDefault(); el.blur(); }
+  });
+  // 保存のとき、足りない必須の欄をまとめて赤くして知らせる（ブラウザが1つずつ止めるのはやめる。サーバーでも確かめる）
+  f.noValidate = true;
+  const err = q('[data-form-err]');
+  const rowOf = (el) => el.closest('.opt, .loc, .val, .ef-tt, .fld') || el;
+  const nameOf = (el) => el.getAttribute('aria-label') || el.name;
+  f.addEventListener('submit', (ev) => {
+    const bad = [...f.querySelectorAll('input, select, textarea')].filter((el) => !el.disabled && el.type !== 'hidden' && el.offsetParent !== null && !el.validity.valid);
+    f.querySelectorAll('.missing').forEach((r) => r.classList.remove('missing'));
+    if (!bad.length) { if (err) err.hidden = true; return; }
+    ev.preventDefault();
+    bad.forEach((el) => rowOf(el).classList.add('missing'));
+    if (err) { err.textContent = '赤い欄を入れてください：' + [...new Set(bad.map(nameOf))].join('・'); err.hidden = false; }
+    rowOf(bad[0]).scrollIntoView({ behavior: 'smooth', block: 'center' });
+    bad[0].focus({ preventScroll: true });
+  });
+  f.addEventListener('input', (ev) => { if (ev.target.validity && ev.target.validity.valid) rowOf(ev.target).classList.remove('missing'); });
+  f.addEventListener('change', (ev) => { if (ev.target.validity && ev.target.validity.valid) rowOf(ev.target).classList.remove('missing'); });
+  // 参加者が作るイベント：参加費は無料だけ。0円から金額を入れた瞬間に Stripe の案内を出し、0円に戻す
   const lock = q('[data-fee-lock]');
   if (lock) {
     const fee = q('[data-fee-input]');
-    const show = () => lock.classList.add('show');
-    ['focus', 'click', 'keydown', 'input', 'wheel'].forEach((t) => fee.addEventListener(t, show));
-    fee.addEventListener('input', () => { fee.value = '0'; });
+    fee.addEventListener('input', () => {
+      if (Number(fee.value) > 0) { lock.classList.add('show'); fee.value = '0'; }
+    });
     lock.querySelectorAll('[data-stripe]').forEach((b) => b.addEventListener('click', () => { q('[data-stripe-msg]').hidden = false; }));
   }
   const loc = q('[data-location]'), map = q('[data-map]'), frame = q('[data-map-frame]');
@@ -100,11 +122,12 @@ export const ADMIN_FORM_JS = `(() => {
     loc.addEventListener('blur', () => setTimeout(close, 150));
   }
   // 送信中：押したボタンをゆっくり点滅させ、二重に押せないようにする（戻るで戻ったときは元に戻す）
-  const form = q('#event-form');
-  if (form) {
-    form.addEventListener('submit', (ev) => { form.classList.add('sending'); if (ev.submitter) ev.submitter.classList.add('busy'); });
-    window.addEventListener('pageshow', () => { form.classList.remove('sending'); form.querySelectorAll('.busy').forEach((b) => b.classList.remove('busy')); });
-  }
+  f.addEventListener('submit', (ev) => {
+    if (ev.defaultPrevented) return; // 必須の欄が足りないときは送らない
+    f.classList.add('sending');
+    if (ev.submitter) ev.submitter.classList.add('busy');
+  });
+  window.addEventListener('pageshow', () => { f.classList.remove('sending'); f.querySelectorAll('.busy').forEach((b) => b.classList.remove('busy')); });
   // タイトルを内容に合わせて伸ばす（field-sizing が使えないブラウザ向け）
   const ta = q('[data-autogrow]');
   const grow = () => { ta.style.height = 'auto'; ta.style.height = ta.scrollHeight + 'px'; };

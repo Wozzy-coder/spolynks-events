@@ -339,12 +339,28 @@ test('キャンセル規定の境目（日本時間）', async () => {
 
 const regs = (eventId) => DB.prepare('SELECT * FROM registrations WHERE event_id = ? ORDER BY seq').bind(eventId).all().then((r) => r.results);
 
+test('作成画面：必須の欄に赤字の「必須」。足りない欄はブラウザが1つずつ止めず、まとめて知らせる（JS）', async () => {
+  const adm = await (await req('/admin/events/new', { headers: { Cookie: cookie } })).text();
+  for (const re of [
+    /data-autogrow><\/textarea><span class="req">必須<\/span><\/div>/,
+    /<div class="lbl">日付<span class="req">必須<\/span><\/div>/,
+    /<div class="lbl">時間<span class="req">必須<\/span><\/div>/,
+    /data-location-addr-text><\/div><\/div><span class="req">必須<\/span><\/div>/,
+    /<span class="k">定員<span class="req">必須<\/span><\/span>/,
+    /<p class="form-err" role="alert" hidden data-form-err><\/p>/,
+  ]) assert.match(adm, re);
+  assert.doesNotMatch(adm, /<span class="k">公開範囲<span class="req">/);
+  const host = await (await req('/new')).text();
+  assert.match(host, /<span>お名前<span class="req">必須<\/span><\/span>/);
+  assert.match(host, /<span>メールアドレス<span class="req">必須<\/span><small>/);
+});
+
 test('作成画面：承認制のスイッチは定員の下（主催者・参加者の両方）', async () => {
   for (const html of [
     await (await req('/admin/events/new', { headers: { Cookie: cookie } })).text(),
     await (await req('/new')).text(),
   ]) {
-    assert.match(html, /<span class="k">定員<\/span>[^\n]*\n<label class="opt">[^\n]*<span class="k">承認制<\/span><span class="sw"><input type="checkbox" name="approval" value="1"><span><\/span><\/span><\/label>/);
+    assert.match(html, /<span class="k">定員<span class="req">必須<\/span><\/span>[^\n]*\n<label class="opt">[^\n]*<span class="k">承認制<\/span><span class="sw"><input type="checkbox" name="approval" value="1"><span><\/span><\/span><\/label>/);
     // 細かい説明は「設定」の横の「？」から開く
     assert.match(html, /<div class="opts-h">設定<button type="button" class="help-btn" popovertarget="settings-help" aria-label="設定の説明">\?<\/button>\n<div id="settings-help" class="help-modal" popover role="dialog"[\s\S]*<dt>承認制<\/dt>/);
     assert.doesNotMatch(html.slice(html.indexOf('<div class="opts-h">設定')), /<label class="opt">[^\n]*<small>/);

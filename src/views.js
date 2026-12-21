@@ -684,7 +684,7 @@ const FORM_CSS = `
 .opt .k{white-space:nowrap}
 @media (max-width:430px){.opt.pm{flex-wrap:wrap;padding-bottom:10px}.opt.pm select{flex:1 1 100%;margin-left:32px;text-align:left;text-align-last:left;background-color:#f2f5f8;border-radius:10px;padding:8px 32px 8px 12px;background-position:right 12px center}}
 .fee-lock .stripe{display:none;padding:14px 16px 16px;border-top:1px solid var(--line);background:#f7f9fb}
-.fee-lock.show .stripe,.fee-lock:focus-within .stripe{display:block}
+.fee-lock.show .stripe{display:block}
 .stripe p{margin:0 0 12px;font-size:14px}
 .stripe .stripe-h{margin:0 0 4px;font-weight:700;font-size:15px}
 .stripe-btns{display:flex;flex-wrap:wrap;gap:8px}
@@ -727,6 +727,18 @@ const FORM_CSS = `
 .ef button.secondary{background:#fff;color:var(--navy);border:1px solid var(--navy)}
 .ef button.danger.submit{margin-top:12px}
 @media (max-width:560px){.ef-head{grid-template-columns:112px 1fr;gap:14px}.ef-title{font-size:22px}.opt input:not([type=checkbox]){width:8.5em}.tz{display:none}.when .val input,.when .val select{padding:8px 10px}.opt.wide{flex-wrap:wrap;padding-bottom:10px}.opt.wide input[type=datetime-local]{width:100%;text-align:left;background:#f2f5f8;border-radius:10px;padding:8px 12px;margin-left:32px}}
+.ef .req{display:inline-block;color:var(--red);font-size:11px;font-weight:700;margin-left:6px;letter-spacing:0;white-space:nowrap;vertical-align:1px}
+.ef-tt{display:flex;align-items:flex-start;gap:8px;min-width:0}
+.ef-tt .ef-title{flex:1;min-width:0}
+.ef-tt .req{margin-top:10px}
+.loc>.req{flex:none}
+.when .lbl{white-space:nowrap}
+.fld>span .req{margin-left:6px}
+.missing{background:#fdf1f0!important}
+.when .val.missing{border-radius:10px}
+.missing .req{animation:shake .4s var(--ease)}
+.form-err{margin:18px 0 0;padding:10px 14px;border-radius:12px;background:#fde2e1;color:var(--red);font-size:14px;font-weight:700}
+@keyframes shake{25%{transform:translateX(-3px)}75%{transform:translateX(3px)}}
 /* 作成画面の動き */
 .pill{transition:background-color .25s,border-color .25s,transform .18s var(--spring)}
 .pill:active{transform:scale(.96)}
@@ -754,7 +766,7 @@ const FORM_CSS = `
 .opt{transition:background-color .2s}
 .opt:has(input:not([type=checkbox]):focus,select:focus){background:#fbfcf4}
 .opt input:focus,.opt select:focus,.fld input:focus,.ef-title:focus{transition:box-shadow .25s var(--ease)}
-.fee-lock.show .stripe,.fee-lock:focus-within .stripe{animation:drop .25s var(--ease)}
+.fee-lock.show .stripe{animation:drop .25s var(--ease)}
 form.sending .submit{pointer-events:none}
 form.sending .submit.busy{animation:busy 1s ease-in-out infinite}
 @keyframes busy{50%{opacity:.6}}
@@ -819,6 +831,9 @@ function settingsHelp(host) {
 }
 
 /** 参加者が作るイベントで、参加費を変えようとしたときに出す Stripe の案内（ボタンは準備中） */
+/** 必須の欄の印（赤字） */
+const REQ = '<span class="req">必須</span>';
+
 const STRIPE_PANEL = `<div class="stripe" id="stripe-note">
 <p class="stripe-h">参加費を受け取るには、Stripe アカウントが必要です</p>
 <p>Stripe アカウントをつなぐと、参加費をオンラインで受け取れるようになります。売上は、あなたの銀行口座に自動で振り込まれます。</p>
@@ -868,17 +883,17 @@ ${isNew ? '' : `<select class="pill st-${status}" name="status" aria-label="公�
 <div class="cover-actions"><button type="button" class="small" data-cover-change>変更</button><button type="button" class="small danger" data-cover-remove>削除</button></div>
 <input type="hidden" name="image_remove" value="0" data-cover-remove-flag>
 </div>
-<textarea class="ef-title" name="title" required maxlength="100" rows="1" placeholder="イベント名" aria-label="イベント名" autocomplete="off" data-autogrow>${v('title')}</textarea></div>
+<div class="ef-tt"><textarea class="ef-title" name="title" required maxlength="100" rows="1" placeholder="イベント名" aria-label="イベント名" autocomplete="off" data-autogrow>${v('title')}</textarea>${REQ}</div></div>
 
 <div class="box when">
-<div class="lbl">日付</div><div class="val"><input type="date" name="date" required value="${esc(date)}" aria-label="日付"><span class="tz">日本時間</span></div>
+<div class="lbl">日付${REQ}</div><div class="val"><input type="date" name="date" required value="${esc(date)}" aria-label="日付"><span class="tz">日本時間</span></div>
 <div class="sep"></div>
-<div class="lbl">時間</div><div class="val"><select name="start_time" required aria-label="開始">${timeOpts(startT)}</select><span class="dash">〜</span><select name="end_time" aria-label="終了">${timeOpts(endT, '未定')}</select></div>
+<div class="lbl">時間${REQ}</div><div class="val"><select name="start_time" required aria-label="開始">${timeOpts(startT)}</select><span class="dash">〜</span><select name="end_time" aria-label="終了">${timeOpts(endT, '未定')}</select></div>
 </div>
 
 <div class="box">
 <div class="loc">${ICON.pin}<div class="loc-in"><input name="location" required maxlength="160" placeholder="場所を入力（施設名や住所）" aria-label="場所" value="${v('venue_name')}" autocomplete="off" data-location${mapsKey ? ` data-maps-key="${esc(mapsKey)}" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="loc-list"` : ''}>
-<div class="loc-addr" data-location-addr-text>${v('venue_address')}</div></div></div>
+<div class="loc-addr" data-location-addr-text>${v('venue_address')}</div></div>${REQ}</div>
 <input type="hidden" name="location_address" value="${v('venue_address')}" data-location-addr>
 <div class="loc-list" id="loc-list" role="listbox" hidden data-location-list></div>
 <div class="map${loc ? ' on' : ''}" data-map>
@@ -899,7 +914,7 @@ ${isNew ? '' : `<select class="pill st-${status}" name="status" aria-label="公�
 <label class="opt">${ICON.level}<span class="k">対象レベル</span><select name="level" aria-label="対象レベル">${levelOpts(e?.level || '')}</select></label>
 ${
   host
-    ? `<div class="fee-lock" data-fee-lock><label class="opt">${ICON.yen}<span class="k">参加費</span><input class="opt-n" name="fee_yen" type="number" value="0" readonly aria-describedby="stripe-note" data-fee-input><span class="u">円</span></label>${STRIPE_PANEL}</div>`
+    ? `<div class="fee-lock" data-fee-lock><label class="opt">${ICON.yen}<span class="k">参加費</span><input class="opt-n" name="fee_yen" type="number" min="0" step="100" inputmode="numeric" value="0" aria-describedby="stripe-note" data-fee-input><span class="u">円</span></label>${STRIPE_PANEL}</div>`
     : `<label class="opt">${ICON.yen}<span class="k"><span class="k-one">参加費</span><span class="k-both">オンライン決済</span></span><input class="opt-n" name="fee_yen" type="number" min="0" max="1000000" step="100" inputmode="numeric" placeholder="0" value="${esc(formFee)}" data-fee><span class="u">円</span></label>
 <label class="opt pm" data-paid>${ICON.card}<span class="k">支払い方法</span><select name="pay_mode" aria-label="支払い方法" data-paymode>${[
         ['online', 'オンライン決済のみ'],
@@ -909,7 +924,7 @@ ${
         .join('')}</select></label>
 <label class="opt" data-paid data-onsite-fee>${ICON.yen}<span class="k">現地払い</span><select name="onsite_fee_yen" aria-label="現地払いの参加費" data-onsite-select data-base="${esc(formFee)}">${onsiteFeeOpts(formFee, e?.onsite_enabled ? Number(e.onsite_fee_yen) : formFee)}</select></label>`
 }
-<label class="opt">${ICON.users}<span class="k">定員</span><input class="opt-n" name="capacity" type="number" min="1" max="500" required inputmode="numeric" value="${v('capacity', 12)}"><span class="u">名</span></label>
+<label class="opt">${ICON.users}<span class="k">定員${REQ}</span><input class="opt-n" name="capacity" aria-label="定員" type="number" min="1" max="500" required inputmode="numeric" value="${v('capacity', 12)}"><span class="u">名</span></label>
 <label class="opt">${ICON.check}<span class="k">承認制</span><span class="sw"><input type="checkbox" name="approval" value="1"${e?.approval_required ? ' checked' : ''}><span></span></span></label>
 <label class="opt">${ICON.wait}<span class="k">キャンセル待ち</span><span class="sw"><input type="checkbox" name="waitlist" value="1"${e?.waitlist_enabled === 0 ? '' : ' checked'}><span></span></span></label>
 <label class="opt wide">${ICON.stop}<span class="k">申込み締切</span><input name="apply_deadline" type="datetime-local" value="${v('apply_deadline')}"></label>
@@ -918,14 +933,15 @@ ${
   host && isNew
     ? `<div class="opts-h">あなたの連絡先</div>
 <div class="box">
-<label class="fld"><span>お名前</span><input name="host_name" required maxlength="60" autocomplete="name" value="${v('host_name')}"></label>
-<label class="fld"><span>メールアドレス<small>イベントの管理用リンクを送ります。公開はされません。</small></span><input name="host_email" type="email" required maxlength="120" autocomplete="email" inputmode="email" value="${v('host_email')}"></label>
+<label class="fld"><span>お名前${REQ}</span><input name="host_name" aria-label="お名前" required maxlength="60" autocomplete="name" value="${v('host_name')}"></label>
+<label class="fld"><span>メールアドレス${REQ}<small>イベントの管理用リンクを送ります。公開はされません。</small></span><input name="host_email" aria-label="メールアドレス" type="email" required maxlength="120" autocomplete="email" inputmode="email" value="${v('host_email')}"></label>
 </div>
 <div class="hp" aria-hidden="true"><label for="website">website</label><input id="website" name="website" tabindex="-1" autocomplete="off"></div>
 ${host.turnstileSiteKey ? `<div class="cf-turnstile" data-sitekey="${esc(host.turnstileSiteKey)}"></div>` : ''}`
     : ''
 }
 <input type="hidden" name="waitlist_present" value="1">
+<p class="form-err" role="alert" hidden data-form-err></p>
 ${
   isNew
     ? `<div class="submit-row"><button class="submit secondary" type="submit" name="save_as" value="draft">下書きに保存</button><button class="primary submit" type="submit" name="save_as" value="open">イベントを作成</button></div>`

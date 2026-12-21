@@ -528,7 +528,7 @@ test('参加者がイベントを作る：参加費は無料だけ、Stripe の�
   assert.match(top, /<a href="\/new">イベントを作る<\/a>/);
   const form = await (await req('/new')).text();
   assert.match(form, /action="\/new"/);
-  assert.match(form, /name="fee_yen" type="number" value="0" readonly/);
+  assert.match(form, /name="fee_yen" type="number" min="0" step="100" inputmode="numeric" value="0" aria-describedby="stripe-note" data-fee-input>/);
   assert.match(form, /参加費を受け取るには、Stripe アカウントが必要です/);
   assert.match(form, /Stripe アカウントをつなぐと、参加費をオンラインで受け取れるようになります。売上は、あなたの銀行口座に自動で振り込まれます。/);
   assert.match(form, /data-stripe>Stripe アカウントを作成<\/button><button type="button" data-stripe>既存のアカウントと接続<\/button>/);
@@ -579,7 +579,7 @@ test('参加者が作ったイベントの管理：編集（無料のまま）�
   assert.match(await (await req(`/m/${token}/delete`)).text(), /このイベントを削除しますか？/);
   assert.equal((await post(`/m/${token}/delete`, {})).status, 200);
   assert.ok(await DB.prepare('SELECT 1 FROM events WHERE id = ?').bind(id).first());
-  assert.match(edit, /name="fee_yen" type="number" value="0" readonly/);
+  assert.match(edit, /name="fee_yen" type="number" min="0" step="100" inputmode="numeric" value="0" aria-describedby="stripe-note" data-fee-input>/);
   assert.doesNotMatch(edit, /name="host_email"/);
   const s = await post(`/m/${token}`, { ...HOST_EVENT, title: '管理テスト（改）', fee_yen: '3000' });
   assert.equal(s.status, 303);
