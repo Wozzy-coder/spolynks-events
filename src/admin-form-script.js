@@ -139,14 +139,14 @@ export const ADMIN_FORM_JS = `(() => {
     if (onsite.checked && !onsiteFee.value && fee) onsiteFee.value = fee.value;
   });
   const pill = q('[data-pill]');
-  pill.addEventListener('change', () => { pill.className = 'pill st-' + pill.value; });
+  if (pill) pill.addEventListener('change', () => { pill.className = 'pill st-' + pill.value; });
   const st = q('[name=start_time]'), en = q('[name=end_time]');
   st.addEventListener('change', () => {
     if (!st.value) return;
     if (!en.value || en.value <= st.value) {
+      // 2時間後にする（日をまたぐときは 23:45）。時刻は15分ごとの選択肢から選ぶ
       const [h, m] = st.value.split(':').map(Number);
-      const nh = Math.min(h + 2, 23);
-      en.value = String(nh).padStart(2, '0') + ':' + String(nh === 23 && h + 2 > 23 ? 59 : m).padStart(2, '0');
+      en.value = h + 2 > 23 ? '23:45' : String(h + 2).padStart(2, '0') + ':' + String(m - (m % 15)).padStart(2, '0');
     }
   });
 })();`;

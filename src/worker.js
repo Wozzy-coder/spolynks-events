@@ -95,6 +95,9 @@ function parseEventForm(f) {
     data.venue_url = '';
   }
   if (f.has('waitlist_present')) data.waitlist_enabled = f.get('waitlist') === '1' ? 1 : 0;
+  // 作成画面の下のボタン：「下書きに保存」は下書き、「イベントを作成」は受付中
+  const saveAs = f.get('save_as');
+  if (saveAs === 'draft' || saveAs === 'open') data.status = saveAs;
   let error = '';
   if (!data.title) error = 'タイトルを入れてください。';
   else if (!isLocalDateTime(data.starts_at)) error = '開始日時を入れてください。';

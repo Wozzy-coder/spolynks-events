@@ -579,7 +579,9 @@ const FORM_CSS = `
 .when{display:grid;grid-template-columns:auto 1fr;gap:0}
 .when .lbl{padding:14px 16px;color:var(--gray);font-size:14px;display:flex;align-items:center}
 .when .val{display:flex;align-items:center;gap:8px;padding:8px 12px 8px 0;min-width:0}
-.when .val input{width:auto;min-width:0;border:0;background:#f2f5f8;border-radius:10px;padding:8px 12px;font-weight:700}
+.when .val input,.when .val select{width:auto;min-width:0;border:0;background:#f2f5f8;border-radius:10px;padding:8px 12px;font:inherit;font-size:16px;font-weight:700;color:var(--navy);font-variant-numeric:tabular-nums;-webkit-appearance:none;appearance:none;min-height:40px}
+.when .val select{cursor:pointer;text-align:center}
+.ef input::-webkit-date-and-time-value{text-align:left}
 .when .val .dash{color:var(--gray)}
 .when .sep{grid-column:1/-1;border-top:1px solid var(--line)}
 .tz{font-size:12px;color:var(--gray);margin-left:auto;padding-right:4px}
@@ -620,12 +622,17 @@ const FORM_CSS = `
 .opt+.opt{border-top:1px solid var(--line)}
 .opt .k{flex:1;font-weight:700;font-size:15px}
 .opt .k small{display:block;font-weight:400;color:var(--gray);font-size:12px;line-height:1.4}
-.opt input:not([type=checkbox]){width:11em;text-align:right;border:0;background:transparent;font-weight:700;padding:8px 0}
+.opt input:not([type=checkbox]),.opt select{font:inherit;font-size:16px;font-weight:700;color:var(--navy);font-variant-numeric:tabular-nums;-webkit-appearance:none;appearance:none}
+.opt input:not([type=checkbox]){width:11em;text-align:right;border:0;background:transparent;padding:8px 0}
+.opt input::placeholder{color:var(--gray);font-weight:700}
+.opt input[type=number]{-moz-appearance:textfield}
+.opt input::-webkit-inner-spin-button,.opt input::-webkit-outer-spin-button{-webkit-appearance:none;margin:0}
 .opt input:focus{outline:none;box-shadow:inset 0 -2px 0 var(--lime)}
-.opt input[type=datetime-local]{width:auto;font-size:15px}
+.opt input[type=datetime-local]{width:auto;min-height:40px}
 .opt .u{color:var(--gray);font-size:14px;margin-left:-6px}
+.opt input[type=number].opt-n,.opt .opt-n{width:6.5em}
 .opt input[readonly]{cursor:pointer}
-.opt select{flex:none;width:auto;min-width:0;border:0;background:transparent;font:inherit;font-weight:700;font-size:15px;color:var(--navy);padding:8px 0;text-align:right;cursor:pointer}
+.opt select{flex:none;width:auto;min-width:0;border:0;padding:8px 20px 8px 0;text-align:right;text-align-last:right;cursor:pointer;background:transparent url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M3 4.5l3 3 3-3' fill='none' stroke='%23092742' stroke-width='1.6'/%3E%3C/svg%3E") no-repeat right 2px center/12px}
 .opt select:focus{outline:none;box-shadow:inset 0 -2px 0 var(--lime)}
 .opt+.fee-lock,.fee-lock+.opt{border-top:1px solid var(--line)}
 .box:has([data-onsite]:not(:checked)) [data-onsite-fee]{display:none}
@@ -666,8 +673,11 @@ const FORM_CSS = `
 .cover-actions button.danger{padding:4px 10px}
 .cover-pick.has .cover-actions{display:flex}
 .ef .submit{display:block;width:100%;margin-top:24px;padding:15px}
+.submit-row{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:24px}
+.submit-row .submit{margin-top:0}
+.ef button.secondary{background:#fff;color:var(--navy);border:1px solid var(--navy)}
 .ef button.danger.submit{margin-top:12px}
-@media (max-width:560px){.ef-head{grid-template-columns:112px 1fr;gap:14px}.ef-title{font-size:22px}.opt input:not([type=checkbox]){width:8.5em;font-size:15px}.tz{display:none}.when .val input{padding:8px 8px;font-size:15px}.opt.wide{flex-wrap:wrap;padding-bottom:10px}.opt.wide input[type=datetime-local]{width:100%;text-align:left;background:#f2f5f8;border-radius:10px;padding:8px 12px;margin-left:32px}}
+@media (max-width:560px){.ef-head{grid-template-columns:112px 1fr;gap:14px}.ef-title{font-size:22px}.opt input:not([type=checkbox]){width:8.5em}.tz{display:none}.when .val input,.when .val select{padding:8px 10px}.opt.wide{flex-wrap:wrap;padding-bottom:10px}.opt.wide input[type=datetime-local]{width:100%;text-align:left;background:#f2f5f8;border-radius:10px;padding:8px 12px;margin-left:32px}}
 `;
 
 /** 公開範囲の説明（作成画面の「公開範囲」の下に出す。admin-form.js でも同じ文を使う） */
@@ -676,11 +686,24 @@ export const VIS_NOTE = {
   private: 'URL を知っている人だけが開けます（一覧には出ません）',
 };
 
+/** 対象レベルの選択肢（先頭は「指定なし」＝空） */
+const LEVELS = ['指定なし', '初めての方', '初心者〜中級者', '中級者以上', 'どなたでも'];
+function levelOpts(cur) {
+  const list = LEVELS.slice(1);
+  if (cur && !list.includes(cur)) list.push(cur); // 前に自由入力した値は残す
+  return [`<option value=""${cur ? '' : ' selected'}>${LEVELS[0]}</option>`, ...list.map((l) => `<option${l === cur ? ' selected' : ''}>${esc(l)}</option>`)].join('');
+}
+/** 時刻の選択肢（15分ごと）。blank を渡すと空の選択肢を先頭に足す */
+const QUARTERS = Array.from({ length: 96 }, (_, i) => `${String(Math.floor(i / 4)).padStart(2, '0')}:${String((i % 4) * 15).padStart(2, '0')}`);
+function timeOpts(cur, blank) {
+  const list = cur && !QUARTERS.includes(cur) ? [...QUARTERS, cur].sort() : QUARTERS; // 前の5分刻みの時刻も残す
+  return (blank ? `<option value=""${cur ? '' : ' selected'}>${blank}</option>` : '') + list.map((t) => `<option${t === cur ? ' selected' : ''}>${t}</option>`).join('');
+}
 /** 「設定」の横の「？」。押すと各項目の説明をモーダルで開く（ブラウザの popover を使うので JS なしで動く。外側を押すか Esc で閉じる） */
 function settingsHelp(host) {
   const items = [
     ['公開範囲', `公開：${VIS_NOTE.public}。限定公開：${VIS_NOTE.private}。`],
-    ['対象レベル', 'イベントのページに表示します。空欄なら「指定なし」です。'],
+    ['対象レベル', `${LEVELS.slice(1).join('・')}から選べます。イベントのページに表示します（指定なしなら出しません）。`],
     host
       ? ['参加費', 'いまは無料だけです。Stripe アカウントをつなぐと有料にできます。']
       : ['参加費', '事前にカードで払う金額です。0円なら無料のイベントになります。'],
@@ -739,7 +762,7 @@ export function adminEventForm(e, { error = '', mapsKey = '', host = null } = {}
   const body = `<div class="ef">${error ? `<div class="notice err">${esc(error)}</div>` : ''}
 <form method="post" enctype="multipart/form-data" action="${P.save}" id="event-form">
 <div class="ef-top"><a href="${P.back}">← もどる</a>
-<select class="pill st-${status}" name="status" aria-label="公開の状態" data-pill>${statusOpts}</select></div>
+${isNew ? '' : `<select class="pill st-${status}" name="status" aria-label="公開の状態" data-pill>${statusOpts}</select>`}</div>
 
 <div class="ef-head"><div class="cover-pick${img ? ' has' : ''}" data-cover>
 <label class="cover-drop">
@@ -755,7 +778,7 @@ export function adminEventForm(e, { error = '', mapsKey = '', host = null } = {}
 <div class="box when">
 <div class="lbl">日付</div><div class="val"><input type="date" name="date" required value="${esc(date)}" aria-label="日付"><span class="tz">日本時間</span></div>
 <div class="sep"></div>
-<div class="lbl">時間</div><div class="val"><input type="time" name="start_time" required step="300" value="${esc(startT)}" aria-label="開始"><span class="dash">〜</span><input type="time" name="end_time" step="300" value="${esc(endT)}" aria-label="終了"></div>
+<div class="lbl">時間</div><div class="val"><select name="start_time" required aria-label="開始">${timeOpts(startT)}</select><span class="dash">〜</span><select name="end_time" aria-label="終了">${timeOpts(endT, '未定')}</select></div>
 </div>
 
 <div class="box">
@@ -778,20 +801,19 @@ export function adminEventForm(e, { error = '', mapsKey = '', host = null } = {}
   ]
     .map(([k, l]) => `<option value="${k}"${(e?.visibility || 'public') === k ? ' selected' : ''}>${l}</option>`)
     .join('')}</select></label>
-<label class="opt">${ICON.level}<span class="k">対象レベル</span><input name="level" maxlength="40" placeholder="指定なし" list="levels" value="${v('level')}"></label>
+<label class="opt">${ICON.level}<span class="k">対象レベル</span><select name="level" aria-label="対象レベル">${levelOpts(e?.level || '')}</select></label>
 ${
   host
-    ? `<div class="fee-lock" data-fee-lock><label class="opt">${ICON.yen}<span class="k">参加費</span><input name="fee_yen" type="number" value="0" readonly aria-describedby="stripe-note" data-fee-input><span class="u">円</span></label>${STRIPE_PANEL}</div>`
-    : `<label class="opt">${ICON.yen}<span class="k">参加費</span><input name="fee_yen" type="number" min="0" max="1000000" step="100" inputmode="numeric" placeholder="0" value="${v('fee_yen', 3000)}"><span class="u">円</span></label>
+    ? `<div class="fee-lock" data-fee-lock><label class="opt">${ICON.yen}<span class="k">参加費</span><input class="opt-n" name="fee_yen" type="number" value="0" readonly aria-describedby="stripe-note" data-fee-input><span class="u">円</span></label>${STRIPE_PANEL}</div>`
+    : `<label class="opt">${ICON.yen}<span class="k">参加費</span><input class="opt-n" name="fee_yen" type="number" min="0" max="1000000" step="100" inputmode="numeric" placeholder="0" value="${v('fee_yen', 3000)}"><span class="u">円</span></label>
 <label class="opt">${ICON.yen}<span class="k">現地払いも受け付ける</span><span class="sw"><input type="checkbox" name="onsite" value="1"${e?.onsite_enabled ? ' checked' : ''} data-onsite><span></span></span></label>
-<label class="opt" data-onsite-fee>${ICON.yen}<span class="k">現地払いの参加費</span><input name="onsite_fee_yen" type="number" min="0" max="1000000" step="100" inputmode="numeric" placeholder="0" value="${esc(e?.onsite_enabled ? e.onsite_fee_yen : (e?.fee_yen ?? 3000))}"><span class="u">円</span></label>`
+<label class="opt" data-onsite-fee>${ICON.yen}<span class="k">現地払いの参加費</span><input class="opt-n" name="onsite_fee_yen" type="number" min="0" max="1000000" step="100" inputmode="numeric" placeholder="0" value="${esc(e?.onsite_enabled ? e.onsite_fee_yen : (e?.fee_yen ?? 3000))}"><span class="u">円</span></label>`
 }
-<label class="opt">${ICON.users}<span class="k">定員</span><input name="capacity" type="number" min="1" max="500" required inputmode="numeric" value="${v('capacity', 12)}"><span class="u">名</span></label>
+<label class="opt">${ICON.users}<span class="k">定員</span><input class="opt-n" name="capacity" type="number" min="1" max="500" required inputmode="numeric" value="${v('capacity', 12)}"><span class="u">名</span></label>
 <label class="opt">${ICON.check}<span class="k">承認制</span><span class="sw"><input type="checkbox" name="approval" value="1"${e?.approval_required ? ' checked' : ''}><span></span></span></label>
 <label class="opt">${ICON.wait}<span class="k">キャンセル待ち</span><span class="sw"><input type="checkbox" name="waitlist" value="1"${e?.waitlist_enabled === 0 ? '' : ' checked'}><span></span></span></label>
 <label class="opt wide">${ICON.stop}<span class="k">申込み締切</span><input name="apply_deadline" type="datetime-local" value="${v('apply_deadline')}"></label>
 </div>
-<datalist id="levels"><option value="はじめての方"><option value="初心者〜中級者"><option value="中級者以上"><option value="どなたでも"></datalist>
 ${
   host && isNew
     ? `<div class="opts-h">あなたの連絡先</div>
@@ -804,7 +826,11 @@ ${host.turnstileSiteKey ? `<div class="cf-turnstile" data-sitekey="${esc(host.tu
     : ''
 }
 <input type="hidden" name="waitlist_present" value="1">
-<button class="primary submit" type="submit">${isNew ? 'イベントを作成' : '保存する'}</button>
+${
+  isNew
+    ? `<div class="submit-row"><button class="submit secondary" type="submit" name="save_as" value="draft">下書きに保存</button><button class="primary submit" type="submit" name="save_as" value="open">イベントを作成</button></div>`
+    : '<button class="primary submit" type="submit">保存する</button>'
+}
 </form>${
     isNew
       ? ''

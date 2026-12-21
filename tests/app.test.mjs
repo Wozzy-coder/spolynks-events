@@ -283,6 +283,32 @@ test('新しい作成画面：日付＋時刻、場所1つ、キャンセル待�
   assert.equal(bad.status, 400);
 });
 
+test('作成画面：対象レベルと時刻は選択式（15分ごと）、下のボタンで下書き／受付中を決める', async () => {
+  const page = await (await req('/admin/events/new', { headers: { Cookie: cookie } })).text();
+  assert.match(page, /<select name="level"[^>]*><option value="" selected>指定なし<\/option><option>初めての方<\/option><option>初心者〜中級者<\/option><option>中級者以上<\/option><option>どなたでも<\/option><\/select>/);
+  assert.match(page, /<select name="start_time"[^>]*>.*<option>13:15<\/option>/);
+  assert.doesNotMatch(page, /<option>13:05<\/option>/);
+  assert.match(page, /name="save_as" value="draft">下書きに保存/);
+  assert.match(page, /name="save_as" value="open">イベントを作成/);
+  assert.doesNotMatch(page, /name="status"/); // 作成画面では右上の状態は出さない
+  const base = { date: '2099-02-02', start_time: '10:15', end_time: '12:45', location: 'x', capacity: '8', fee_yen: '0', waitlist_present: '1', level: '中級者以上' };
+  const ids = {};
+  for (const saveAs of ['draft', 'open']) {
+    const c = await adminPost('/admin/events', { ...base, title: `ボタン${saveAs}`, save_as: saveAs });
+    assert.equal(c.status, 303);
+    ids[saveAs] = c.headers.get('Location').match(/\/admin\/events\/([a-z0-9]+)/)[1];
+    const row = await DB.prepare('SELECT status, level, starts_at, ends_at FROM events WHERE id = ?').bind(ids[saveAs]).first();
+    assert.deepEqual({ ...row }, { status: saveAs, level: '中級者以上', starts_at: '2099-02-02T10:15', ends_at: '2099-02-02T12:45' });
+  }
+  // 編集画面は右上の状態で決める。前に自由入力したレベルや5分刻みの時刻も選択肢に残す
+  await DB.prepare(`UPDATE events SET level = '上級者', starts_at = '2099-02-02T10:05' WHERE id = ?`).bind(ids.draft).run();
+  const edit = await (await req(`/admin/events/${ids.draft}/edit`, { headers: { Cookie: cookie } })).text();
+  assert.match(edit, /<select class="pill st-draft" name="status"/);
+  assert.match(edit, /<option selected>上級者<\/option>/);
+  assert.match(edit, /<option selected>10:05<\/option>/);
+  assert.match(edit, />保存する</);
+});
+
 test('写真：登録・表示・差し替え・削除、画像でないものは断る', async () => {
   const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0, 1, 2, 3]);
   const fd = (extra = {}) => {
