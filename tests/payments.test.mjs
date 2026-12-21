@@ -503,10 +503,10 @@ test('承認制のメール：主催者への知らせと、見送り・期限�
 
 /* ---------- 現地払い ---------- */
 
-test('作成画面：参加費の下に「現地払いも受け付ける」と現地払いの金額（参加者が作るイベントには出さない）', async () => {
+test('作成画面：参加費の下に「現地払い」スイッチと現地払いの金額（参加者が作るイベントには出さない）', async () => {
   const adm = await (await req('/admin/events/new', { headers: { Cookie: cookie } })).text();
-  assert.match(adm, /<span class="k">参加費<\/span>[^\n]*\n<label class="opt">[^\n]*現地払いも受け付ける[^\n]*name="onsite" value="1" data-onsite>[^\n]*\n<label class="opt" data-onsite-fee>[^\n]*name="onsite_fee_yen"[^\n]*value="3000"/);
-  assert.match(adm, /<dt>現地払いも受け付ける<\/dt><dd>オンにすると/);
+  assert.match(adm, /<span class="k">参加費<\/span>[^\n]*\n<label class="opt">[^\n]*<span class="k">現地払い<\/span>[^\n]*name="onsite" value="1" data-onsite>[^\n]*\n<label class="opt" data-onsite-fee>[^\n]*name="onsite_fee_yen"[^\n]*value="3000"/);
+  assert.match(adm, /<dt>現地払い<\/dt><dd>オンにすると/);
   assert.doesNotMatch(await (await req('/new')).text(), /name="onsite"/);
 });
 

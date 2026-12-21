@@ -710,7 +710,7 @@ function settingsHelp(host) {
     ...(host
       ? []
       : [
-          ['現地払いも受け付ける', 'オンにすると、参加者が申込みのときに「当日、会場で払う」も選べます。'],
+          ['現地払い', 'オンにすると、参加者が申込みのときに「当日、会場で払う」も選べます。'],
           ['現地払いの参加費', '当日、会場で払う金額です。カード払いと違う金額にできます。'],
         ]),
     ['定員', '定員に達したら満員です。'],
@@ -806,7 +806,7 @@ ${
   host
     ? `<div class="fee-lock" data-fee-lock><label class="opt">${ICON.yen}<span class="k">参加費</span><input class="opt-n" name="fee_yen" type="number" value="0" readonly aria-describedby="stripe-note" data-fee-input><span class="u">円</span></label>${STRIPE_PANEL}</div>`
     : `<label class="opt">${ICON.yen}<span class="k">参加費</span><input class="opt-n" name="fee_yen" type="number" min="0" max="1000000" step="100" inputmode="numeric" placeholder="0" value="${v('fee_yen', 3000)}"><span class="u">円</span></label>
-<label class="opt">${ICON.yen}<span class="k">現地払いも受け付ける</span><span class="sw"><input type="checkbox" name="onsite" value="1"${e?.onsite_enabled ? ' checked' : ''} data-onsite><span></span></span></label>
+<label class="opt">${ICON.yen}<span class="k">現地払い</span><span class="sw"><input type="checkbox" name="onsite" value="1"${e?.onsite_enabled ? ' checked' : ''} data-onsite><span></span></span></label>
 <label class="opt" data-onsite-fee>${ICON.yen}<span class="k">現地払いの参加費</span><input class="opt-n" name="onsite_fee_yen" type="number" min="0" max="1000000" step="100" inputmode="numeric" placeholder="0" value="${esc(e?.onsite_enabled ? e.onsite_fee_yen : (e?.fee_yen ?? 3000))}"><span class="u">円</span></label>`
 }
 <label class="opt">${ICON.users}<span class="k">定員</span><input class="opt-n" name="capacity" type="number" min="1" max="500" required inputmode="numeric" value="${v('capacity', 12)}"><span class="u">名</span></label>
