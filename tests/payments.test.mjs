@@ -345,7 +345,7 @@ test('作成画面：承認制のスイッチは定員の下（主催者・参�
   ]) {
     assert.match(html, /<span class="k">定員<\/span>[^\n]*\n<label class="opt">[^\n]*<span class="k">承認制<\/span><span class="sw"><input type="checkbox" name="approval" value="1"><span><\/span><\/span><\/label>/);
     // 細かい説明は「設定」の横の「？」から開く
-    assert.match(html, /<div class="opts-h">設定<details class="help"><summary aria-label="設定の説明">\?<\/summary><dl>[\s\S]*<dt>承認制<\/dt>/);
+    assert.match(html, /<div class="opts-h">設定<button type="button" class="help-btn" popovertarget="settings-help" aria-label="設定の説明">\?<\/button>\n<div id="settings-help" class="help-modal" popover role="dialog"[\s\S]*<dt>承認制<\/dt>/);
     assert.doesNotMatch(html.slice(html.indexOf('<div class="opts-h">設定')), /<label class="opt">[^\n]*<small>/);
   }
 });

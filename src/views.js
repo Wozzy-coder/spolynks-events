@@ -606,14 +606,16 @@ const FORM_CSS = `
 .desc-box textarea{border:0;padding:0;min-height:110px;resize:vertical;background:transparent}
 .desc-box textarea:focus{outline:none}
 .opts-h{font-size:13px;color:var(--gray);font-weight:700;margin:22px 4px 6px;display:flex;flex-wrap:wrap;align-items:center;gap:8px}
-.help{display:contents}
-.help summary{list-style:none;cursor:pointer;width:20px;height:20px;border-radius:50%;border:1.5px solid var(--gray);color:var(--gray);font-size:12px;font-weight:800;line-height:17px;text-align:center}
-.help summary::-webkit-details-marker{display:none}
-.help[open] summary{background:var(--navy);border-color:var(--navy);color:var(--white)}
-.help dl{flex-basis:100%;margin:6px 0 0;padding:12px 14px;background:#fff;border:1px solid var(--line);border-radius:12px;color:var(--navy);font-weight:400;font-size:13px;line-height:1.6}
-.help dt{font-weight:700}
-.help dd{margin:0 0 8px}
-.help dd:last-child{margin:0}
+.help-btn{width:20px;height:20px;padding:0;border-radius:50%;border:1.5px solid var(--gray);background:transparent;color:var(--gray);font-size:12px;font-weight:800;line-height:17px;text-align:center}
+.help-btn:hover{border-color:var(--navy);color:var(--navy)}
+.help-modal{margin:auto;width:min(520px,calc(100% - 32px));max-height:min(80vh,640px);overflow:auto;border:0;border-radius:16px;padding:0 20px 20px;background:#fff;color:var(--navy);font-weight:400;font-size:14px;line-height:1.65;box-shadow:0 12px 40px rgba(9,39,66,.25)}
+.help-modal::backdrop{background:rgba(9,39,66,.45)}
+.help-head{position:sticky;top:0;display:flex;align-items:center;justify-content:space-between;gap:12px;background:#fff;padding:16px 0 10px;margin-bottom:4px;border-bottom:1px solid var(--line)}
+.help-head h2{margin:0;font-size:17px}
+.help-close{width:32px;height:32px;padding:0;border-radius:50%;background:#eef2f6;color:var(--navy);font-size:18px;line-height:32px}
+.help-modal dl{margin:10px 0 0}
+.help-modal dt{font-weight:700;margin-top:12px}
+.help-modal dd{margin:2px 0 0}
 .opt{display:flex;align-items:center;gap:12px;padding:4px 16px;min-height:54px}
 .opt+.opt{border-top:1px solid var(--line)}
 .opt .k{flex:1;font-weight:700;font-size:15px}
@@ -674,7 +676,7 @@ export const VIS_NOTE = {
   private: 'URL を知っている人だけが開けます（一覧には出ません）',
 };
 
-/** 「設定」の横の「？」。押すと各項目の説明が開く（JS なしで動く） */
+/** 「設定」の横の「？」。押すと各項目の説明をモーダルで開く（ブラウザの popover を使うので JS なしで動く。外側を押すか Esc で閉じる） */
 function settingsHelp(host) {
   const items = [
     ['公開範囲', `公開：${VIS_NOTE.public}。限定公開：${VIS_NOTE.private}。`],
@@ -693,7 +695,11 @@ function settingsHelp(host) {
     ['キャンセル待ち', '満員のあとも申込みを受け、空きが出たら申込み順に繰り上げます。'],
     ['申込み締切', '空欄なら開始時刻まで受け付けます。'],
   ];
-  return `<details class="help"><summary aria-label="設定の説明">?</summary><dl>${items.map(([k, t]) => `<dt>${esc(k)}</dt><dd>${esc(t)}</dd>`).join('')}</dl></details>`;
+  return `<button type="button" class="help-btn" popovertarget="settings-help" aria-label="設定の説明">?</button>
+<div id="settings-help" class="help-modal" popover role="dialog" aria-labelledby="settings-help-h">
+<div class="help-head"><h2 id="settings-help-h">設定の説明</h2><button type="button" class="help-close" popovertarget="settings-help" popovertargetaction="hide" aria-label="閉じる">×</button></div>
+<dl>${items.map(([k, t]) => `<dt>${esc(k)}</dt><dd>${esc(t)}</dd>`).join('')}</dl>
+</div>`;
 }
 
 /** 参加者が作るイベントで、参加費を変えようとしたときに出す Stripe の案内（ボタンは準備中） */
