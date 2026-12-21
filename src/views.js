@@ -187,6 +187,34 @@ dl.info.legal dd{margin:0 0 14px}
 dl.info.legal dd ul{margin:0 0 6px;padding-left:1.2em}
 @media (min-width:640px){dl.info.legal{grid-template-columns:11em 1fr;gap:12px 16px}dl.info.legal dd{margin:0}}
 @media (max-width:560px){.row{grid-template-columns:1fr}dl.info{grid-template-columns:5em 1fr}}
+/* 動き：短く・やわらかく。端末で「動きを減らす」にしている人には出さない */
+:root{--ease:cubic-bezier(.2,.8,.2,1);--spring:cubic-bezier(.34,1.4,.64,1)}
+@keyframes page-in{from{opacity:0;transform:translateY(8px)}}
+@keyframes rise{from{opacity:0;transform:translateY(10px)}}
+@keyframes drop{from{opacity:0;transform:translateY(-6px)}}
+@keyframes fade{from{opacity:0}}
+main{animation:page-in .4s var(--ease) backwards}
+.ev,.card{animation:rise .45s var(--ease) backwards}
+.ev:nth-of-type(2),.card:nth-of-type(2){animation-delay:.04s}.ev:nth-of-type(3),.card:nth-of-type(3){animation-delay:.08s}.ev:nth-of-type(4),.card:nth-of-type(4){animation-delay:.12s}.ev:nth-of-type(5),.card:nth-of-type(5){animation-delay:.16s}.ev:nth-of-type(n+6),.card:nth-of-type(n+6){animation-delay:.2s}
+.notice{animation:drop .4s var(--ease) backwards}
+button,.btn,.chip{transition:transform .18s var(--spring),background-color .2s,border-color .2s,box-shadow .25s var(--ease),filter .2s}
+button:hover,.btn:hover{box-shadow:0 4px 14px rgba(9,39,66,.14)}
+button.primary:hover,.btn.primary:hover{filter:brightness(1.04)}
+button:active,.btn:active,.chip:active{transform:scale(.96);box-shadow:none}
+.chip:hover{border-color:var(--navy)}
+a.card{transition:transform .25s var(--ease),border-color .2s,box-shadow .25s var(--ease)}
+a.card:hover{transform:translateY(-2px);box-shadow:0 8px 22px rgba(9,39,66,.08)}
+.ev-img img{transition:transform .5s var(--ease)}
+a.ev:hover .ev-img img{transform:scale(1.05)}
+.ev-t{transition:color .2s}
+header.top nav a{transition:opacity .2s}
+header.top nav a:hover{opacity:.75}
+header.top .brand svg{transition:transform .4s var(--spring)}
+header.top .brand:hover svg{transform:rotate(-8deg) scale(1.06)}
+input,select,textarea{transition:border-color .2s,box-shadow .2s,background-color .2s}
+.place[open] .place-menu,.mapbox[open] .place-menu{animation:drop .22s var(--ease)}
+.badge{transition:background-color .25s}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after,::backdrop{animation-duration:.01ms!important;animation-delay:0s!important;transition-duration:.01ms!important}}
 `;
 
 /** ヘッダーのマーク（ロゴ画像の左の記号だけ。名前は文字で出す。新しいロゴが届いたら差し替える） */
@@ -651,8 +679,10 @@ const FORM_CSS = `
 .fld input:focus{outline:none;box-shadow:inset 0 -2px 0 var(--lime)}
 .sw{position:relative;width:46px;height:28px;flex:none}
 .sw input{position:absolute;inset:0;opacity:0;margin:0;cursor:pointer;width:100%;height:100%}
-.sw span{position:absolute;inset:0;border-radius:999px;background:#d5dce4;transition:.15s;pointer-events:none}
-.sw span:after{content:"";position:absolute;top:3px;left:3px;width:22px;height:22px;border-radius:50%;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.2);transition:.15s}
+.sw span{position:absolute;inset:0;border-radius:999px;background:#d5dce4;transition:background-color .25s var(--ease);pointer-events:none}
+.sw span:after{content:"";position:absolute;top:3px;left:3px;width:22px;height:22px;border-radius:999px;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.2);transition:left .3s var(--spring),width .2s var(--ease),background-color .25s}
+.sw input:active+span:after{width:27px}
+.sw input:checked:active+span:after{left:16px}
 .sw input:checked+span{background:var(--navy)}
 .sw input:checked+span:after{left:21px;background:var(--lime)}
 .sw input:focus-visible+span{outline:2px solid var(--lime);outline-offset:2px}
@@ -678,6 +708,38 @@ const FORM_CSS = `
 .ef button.secondary{background:#fff;color:var(--navy);border:1px solid var(--navy)}
 .ef button.danger.submit{margin-top:12px}
 @media (max-width:560px){.ef-head{grid-template-columns:112px 1fr;gap:14px}.ef-title{font-size:22px}.opt input:not([type=checkbox]){width:8.5em}.tz{display:none}.when .val input,.when .val select{padding:8px 10px}.opt.wide{flex-wrap:wrap;padding-bottom:10px}.opt.wide input[type=datetime-local]{width:100%;text-align:left;background:#f2f5f8;border-radius:10px;padding:8px 12px;margin-left:32px}}
+/* 作成画面の動き */
+.pill{transition:background-color .25s,border-color .25s,transform .18s var(--spring)}
+.pill:active{transform:scale(.96)}
+.help-btn{transition:transform .25s var(--spring),border-color .2s,color .2s}
+.help-btn:hover{transform:scale(1.12);box-shadow:none}
+.help-modal{opacity:0;transform:translateY(16px) scale(.97);transition:opacity .25s var(--ease),transform .3s var(--ease),overlay .3s allow-discrete,display .3s allow-discrete}
+.help-modal:popover-open{opacity:1;transform:none}
+@starting-style{.help-modal:popover-open{opacity:0;transform:translateY(16px) scale(.97)}}
+.help-modal::backdrop{background:rgba(9,39,66,0);transition:background-color .3s var(--ease),overlay .3s allow-discrete,display .3s allow-discrete}
+.help-modal:popover-open::backdrop{background:rgba(9,39,66,.45)}
+@starting-style{.help-modal:popover-open::backdrop{background:rgba(9,39,66,0)}}
+.help-close{transition:transform .25s var(--spring),background-color .2s}
+.help-close:hover{transform:rotate(90deg);box-shadow:none;background:#e2e8ef}
+[data-onsite-fee]{max-height:80px;overflow:hidden;transition:opacity .25s var(--ease),max-height .3s var(--ease),min-height .3s var(--ease),padding .3s var(--ease),display .3s allow-discrete}
+@starting-style{[data-onsite-fee]{opacity:0;max-height:0;min-height:0;padding-top:0;padding-bottom:0}}
+.box:has([data-onsite]:not(:checked)) [data-onsite-fee]{opacity:0;max-height:0;min-height:0;padding-top:0;padding-bottom:0}
+.loc-list:not([hidden]){animation:drop .2s var(--ease)}
+.loc-list button{transition:background-color .15s}
+.loc-list button:hover,.loc-list button:active{box-shadow:none;transform:none}
+.map.on{animation:fade .35s var(--ease)}
+.cover-drop{transition:border-color .2s,transform .25s var(--spring)}
+.cover-drop:active{transform:scale(.98)}
+.cover-pick.has .cover-img{animation:fade .35s var(--ease)}
+.cover-pick.has .cover-actions{animation:drop .25s var(--ease)}
+.opt{transition:background-color .2s}
+.opt:has(input:not([type=checkbox]):focus,select:focus){background:#fbfcf4}
+.opt input:focus,.opt select:focus,.fld input:focus,.ef-title:focus{transition:box-shadow .25s var(--ease)}
+.fee-lock.show .stripe,.fee-lock:focus-within .stripe{animation:drop .25s var(--ease)}
+form.sending .submit{pointer-events:none}
+form.sending .submit.busy{animation:busy 1s ease-in-out infinite}
+@keyframes busy{50%{opacity:.6}}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after,::backdrop{animation-duration:.01ms!important;animation-delay:0s!important;transition-duration:.01ms!important}}
 `;
 
 /** 公開範囲の説明（作成画面の「公開範囲」の下に出す。admin-form.js でも同じ文を使う） */

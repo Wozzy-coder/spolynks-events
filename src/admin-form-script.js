@@ -97,6 +97,12 @@ export const ADMIN_FORM_JS = `(() => {
     });
     loc.addEventListener('blur', () => setTimeout(close, 150));
   }
+  // 送信中：押したボタンをゆっくり点滅させ、二重に押せないようにする（戻るで戻ったときは元に戻す）
+  const form = q('#event-form');
+  if (form) {
+    form.addEventListener('submit', (ev) => { form.classList.add('sending'); if (ev.submitter) ev.submitter.classList.add('busy'); });
+    window.addEventListener('pageshow', () => { form.classList.remove('sending'); form.querySelectorAll('.busy').forEach((b) => b.classList.remove('busy')); });
+  }
   // タイトルを内容に合わせて伸ばす（field-sizing が使えないブラウザ向け）
   const ta = q('[data-autogrow]');
   const grow = () => { ta.style.height = 'auto'; ta.style.height = ta.scrollHeight + 'px'; };
