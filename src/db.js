@@ -24,7 +24,7 @@ export async function getEvent(db, id) {
   return db.prepare(`SELECT e.*, ${COUNTS} FROM events e WHERE e.id = ?`).bind(id).first();
 }
 
-export const EVENT_FIELDS = ['title', 'starts_at', 'ends_at', 'apply_deadline', 'venue_name', 'venue_address', 'venue_url', 'level', 'capacity', 'fee_yen', 'description', 'status', 'waitlist_enabled', 'visibility', 'approval_required'];
+export const EVENT_FIELDS = ['title', 'starts_at', 'ends_at', 'apply_deadline', 'venue_name', 'venue_address', 'venue_url', 'level', 'capacity', 'fee_yen', 'description', 'status', 'waitlist_enabled', 'visibility', 'approval_required', 'onsite_enabled', 'onsite_fee_yen'];
 
 export async function createEvent(db, data) {
   const id = randomId(8);
@@ -75,7 +75,8 @@ export async function updateEvent(db, id, data) {
  * 申込み。定員内なら confirmed、超えたら waitlisted（キャンセル待ちが無効なら入れない）。
  * 承認制のイベントでは approval = 'pending'（席は取っておき、主催者が承認したら参加確定）。
  * 1つの INSERT で数えて決めるので、同時に申し込まれても定員を超えない。
- * pay（カード払いが要るとき）: { amount, holdUntil }。定員内なら支払い待ちで席を hold_until まで取っておく。
+ * pay: カード払い { method: 'card', amount, holdUntil }（定員内なら支払い待ちで席を hold_until まで取っておく）
+ *      現地払い { method: 'onsite', amount }（支払いはサイトで扱わず、当日払う額だけ覚えておく）
  * 返り値: { ok:true, registration } / { ok:false, reason:'duplicate'|'full'|'gone' }
  */
 export async function register(db, event, p, pay = null) {
@@ -85,23 +86,24 @@ export async function register(db, event, p, pay = null) {
   try {
     res = await db
       .prepare(
-        `INSERT INTO registrations (id, event_id, seq, name, email, phone, level, note, status, manage_token, pay_state, amount_yen, hold_until, approval)
+        `INSERT INTO registrations (id, event_id, seq, name, email, phone, level, note, status, manage_token, pay_state, amount_yen, hold_until, approval, pay_method)
          SELECT ?1, e.id,
            (SELECT COALESCE(MAX(seq), 0) + 1 FROM registrations WHERE event_id = e.id),
            ?2, ?3, ?4, ?5, ?6,
            CASE WHEN (SELECT COUNT(*) FROM registrations WHERE event_id = e.id AND status = 'confirmed') < e.capacity
                 THEN 'confirmed' ELSE 'waitlisted' END,
            ?7,
-           CASE WHEN ?9 IS NULL THEN NULL ELSE 'unpaid' END,
+           CASE WHEN ?11 = 'card' THEN 'unpaid' ELSE NULL END,
            COALESCE(?9, 0),
-           CASE WHEN ?9 IS NOT NULL AND (SELECT COUNT(*) FROM registrations WHERE event_id = e.id AND status = 'confirmed') < e.capacity
+           CASE WHEN ?11 = 'card' AND (SELECT COUNT(*) FROM registrations WHERE event_id = e.id AND status = 'confirmed') < e.capacity
                 THEN ?10 ELSE NULL END,
-           CASE WHEN e.approval_required = 1 THEN 'pending' ELSE NULL END
+           CASE WHEN e.approval_required = 1 THEN 'pending' ELSE NULL END,
+           ?11
          FROM events e
          WHERE e.id = ?8 AND e.status = 'open'
            AND (e.waitlist_enabled = 1 OR (SELECT COUNT(*) FROM registrations WHERE event_id = e.id AND status = 'confirmed') < e.capacity)`,
       )
-      .bind(id, p.name, p.email, p.phone, p.level, p.note, token, event.id, pay ? pay.amount : null, pay ? pay.holdUntil : null)
+      .bind(id, p.name, p.email, p.phone, p.level, p.note, token, event.id, pay ? pay.amount : null, pay?.holdUntil ?? null, pay ? pay.method || 'card' : null)
       .run();
   } catch (e) {
     if (/UNIQUE/i.test(String(e?.message || e))) return { ok: false, reason: 'duplicate' };

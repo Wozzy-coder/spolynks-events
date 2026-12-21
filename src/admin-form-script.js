@@ -136,6 +136,12 @@ export const ADMIN_FORM_JS = `(() => {
   if (vis && visNote) vis.addEventListener('change', () => {
     visNote.textContent = vis.value === 'private' ? 'URL を知っている人だけが開けます（一覧には出ません）' : 'Spolynk Spot のイベント一覧に載ります';
   });
+  // 現地払いの金額の欄は、スイッチがオンのときだけ CSS で出す。空のままオンにしたら、カードと同じ額を入れておく
+  const onsite = q('[data-onsite]'), onsiteFee = q('[data-onsite-fee] input');
+  if (onsite && onsiteFee) onsite.addEventListener('change', () => {
+    const fee = q('[name=fee_yen]');
+    if (onsite.checked && !onsiteFee.value && fee) onsiteFee.value = fee.value;
+  });
   const pill = q('[data-pill]');
   pill.addEventListener('change', () => { pill.className = 'pill st-' + pill.value; });
   const st = q('[name=start_time]'), en = q('[name=end_time]');

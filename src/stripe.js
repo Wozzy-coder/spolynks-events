@@ -11,6 +11,9 @@ export const stripeOn = (env) => !!env.STRIPE_SECRET_KEY;
 /** このイベントの申込みでカード払いを求めるか */
 export const needsPayment = (env, e) => stripeOn(env) && e.created_by !== 'host' && Number(e.fee_yen) > 0;
 
+/** 現地払いを選べるか（Spolynk Spot 主催の有料イベントで、主催者がオンにしたとき） */
+export const onsiteAllowed = (e) => !!e.onsite_enabled && e.created_by !== 'host' && Number(e.fee_yen) > 0;
+
 export const isoIn = (ms) => new Date(Date.now() + ms).toISOString();
 
 /** { a: { b: 1 } } → a[b]=1 の形にする（Stripe の API はフォーム形式で受け取る） */

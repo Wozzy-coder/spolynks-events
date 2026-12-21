@@ -79,6 +79,9 @@ function parseEventForm(f) {
     visibility: f.get('visibility') === 'private' ? 'private' : 'public',
     // 承認制：申込みを主催者が確認し、承認した人だけ参加確定にする
     approval_required: f.get('approval') === '1' ? 1 : 0,
+    // 現地払いも受け付ける（基本は事前のカード払い）。金額は別に決められる（空欄ならカードと同じ額）
+    onsite_enabled: f.get('onsite') === '1' ? 1 : 0,
+    onsite_fee_yen: Number.parseInt(f.get('onsite_fee_yen') || f.get('fee_yen') || '0', 10),
   };
   // 新しい作成画面：日付＋開始・終了の時刻、場所は1つの欄、キャンセル待ちはスイッチ
   if (f.has('date')) {
@@ -100,8 +103,12 @@ function parseEventForm(f) {
   else if (!data.venue_name) error = '場所を入れてください。';
   else if (!Number.isInteger(data.capacity) || data.capacity < 1 || data.capacity > 500) error = '定員は1〜500で入れてください。';
   else if (!Number.isInteger(data.fee_yen) || data.fee_yen < 0) error = '参加費は0以上の数で入れてください。';
+  else if (data.onsite_enabled && (!Number.isInteger(data.onsite_fee_yen) || data.onsite_fee_yen < 0)) error = '現地払いの参加費は0以上の数で入れてください。';
   else if (!['draft', 'open', 'closed', 'cancelled'].includes(data.status)) error = '状態が正しくありません。';
   else if (data.venue_url && !/^https?:\/\//.test(data.venue_url)) error = '会場のURLは http:// か https:// で始めてください。';
+  // 無料なら現地払いは使わない
+  if (!(data.fee_yen > 0) || !data.onsite_enabled) data.onsite_enabled = 0;
+  if (!Number.isInteger(data.onsite_fee_yen) || data.onsite_fee_yen < 0) data.onsite_fee_yen = 0;
   return { data, error };
 }
 
@@ -123,6 +130,7 @@ function parseApplyForm(f) {
     phone: oneLine(f.get('phone'), 20).replace(/[０-９－ー−]/g, (c) => (/[０-９]/.test(c) ? String.fromCharCode(c.charCodeAt(0) - 0xfee0) : '-')),
     level: oneLine(f.get('level'), 40),
     note: clean(f.get('note'), 500),
+    pay_method: f.get('pay_method') === 'onsite' ? 'onsite' : 'card',
   };
   let error = '';
   if (!values.name) error = 'お名前を入れてください。';
@@ -154,7 +162,7 @@ async function verifyTurnstile(env, f, request) {
  */
 async function saveEventForm(env, ctx, base, e, f, { forceFree = false } = {}) {
   const { data, error } = parseEventForm(f);
-  if (forceFree) data.fee_yen = 0;
+  if (forceFree) Object.assign(data, { fee_yen: 0, onsite_enabled: 0, onsite_fee_yen: 0 });
   const img = await readImage(f);
   const err = error || img.error;
   if (err) return { error: err, data: { ...e, ...data, id: e.id, image_version: e.image_version } };
@@ -184,12 +192,13 @@ async function registrationsCsv(env, e) {
   const payLabel = { unpaid: '支払い待ち', paid: '支払い済み', refunded: '返金あり' };
   const approvalLabel = { pending: '承認待ち', approved: '承認済み', declined: '見送り' };
   const state = (r) => (r.status === 'confirmed' && r.approval === 'pending' ? '承認待ち' : label[r.status]);
-  const payState = (r) => (!r.pay_state ? '' : r.pay_state === 'unpaid' && r.authorized_until ? '仮押さえ中' : payLabel[r.pay_state]);
+  const payState = (r) =>
+    r.pay_method === 'onsite' ? '現地払い' : !r.pay_state ? '' : r.pay_state === 'unpaid' && r.authorized_until ? '仮押さえ中' : payLabel[r.pay_state];
   const lines = [
     ['申込み順', '状態', '名前', 'メール', '電話', '経験', '連絡事項', '申込み日時(UTC)', '承認', '支払い', '支払額', '返金額'],
     ...regs.map((r) => [
       r.seq, state(r), r.name, r.email, r.phone, r.level, r.note, r.created_at, approvalLabel[r.approval] || '',
-      payState(r), r.pay_state && r.pay_state !== 'unpaid' ? r.amount_yen : '', r.refund_yen || '',
+      payState(r), r.pay_method === 'onsite' || (r.pay_state && r.pay_state !== 'unpaid') ? r.amount_yen : '', r.refund_yen || '',
     ]),
   ];
   const csv = '\uFEFF' + lines.map((l) => l.map(csvCell).join(',')).join('\r\n') + '\r\n';
@@ -409,7 +418,7 @@ async function sweepHolds(env, ctx, base, eventId = null) {
 }
 
 /** 画面に渡すイベントに「カード払いか」をつける */
-const withPay = (env, e) => (e ? { ...e, pay_online: pay.needsPayment(env, e) } : e);
+const withPay = (env, e) => (e ? { ...e, pay_online: pay.needsPayment(env, e), pay_onsite: pay.onsiteAllowed(e) } : e);
 
 /**
  * イベントの削除。GET は確認ページだけ出す。確認ページの「削除する」（confirm=yes 付きの POST）のときだけ消す。
@@ -572,7 +581,14 @@ async function route(request, env, ctx) {
     if (error) return again(error);
     if (!(await verifyTurnstile(env, f, request))) return again('確認に失敗しました。もう一度お試しください。');
     const holdMs = pay.HOLD_NEW_MIN * 60 * 1000;
-    const r = await db.register(env.DB, e, values, e.pay_online ? { amount: e.fee_yen, holdUntil: pay.isoIn(holdMs) } : null);
+    // 払い方：現地払いを選んだ（または現地払いしかない）ら当日払い。そうでなければ事前のカード払い
+    const onsite = e.pay_onsite && (values.pay_method === 'onsite' || !e.pay_online);
+    const payArg = onsite
+      ? { method: 'onsite', amount: e.onsite_fee_yen }
+      : e.pay_online
+        ? { method: 'card', amount: e.fee_yen, holdUntil: pay.isoIn(holdMs) }
+        : null;
+    const r = await db.register(env.DB, e, values, payArg);
     if (!r.ok) {
       if (r.reason === 'duplicate') return again('このメールアドレスでは、すでに申し込まれています。申込み時のURLから内容を確認できます。', 409);
       return again(r.reason === 'full' ? '満員のため受付を終了しました。' : '受付は終了しました。', 409);

@@ -109,7 +109,7 @@ export function buildMail(kind, event, reg, link, base = '') {
     ['イベント', event.title],
     ['日時', fmtRange(event.starts_at, event.ends_at)],
     ['場所', place],
-    ['参加費', yen(reg.pay_state ? reg.amount_yen : event.fee_yen), isHost || kind === 'expired' ? '' : payNote(event, reg)],
+    ['参加費', yen(reg.pay_state || reg.pay_method === 'onsite' ? reg.amount_yen : event.fee_yen), isHost || kind === 'expired' ? '' : payNote(event, reg)],
   ];
   if (kind === 'approval_request') {
     const a = reg.applicant;
