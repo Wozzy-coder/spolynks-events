@@ -79,7 +79,7 @@ function parseEventForm(f) {
     visibility: f.get('visibility') === 'private' ? 'private' : 'public',
     // 承認制：申込みを主催者が確認し、承認した人だけ参加確定にする
     approval_required: f.get('approval') === '1' ? 1 : 0,
-    // 現地払いも受け付ける（基本は事前のカード払い）。金額は別に決められる（空欄ならカードと同じ額）
+    // 現地払い。金額はオンライン決済と別に決められる（空欄ならオンライン決済と同じ額）。下の支払い方法で決め直す
     onsite_enabled: f.get('onsite') === '1' ? 1 : 0,
     onsite_fee_yen: Number.parseInt(f.get('onsite_fee_yen') || f.get('fee_yen') || '0', 10),
   };
@@ -95,6 +95,10 @@ function parseEventForm(f) {
     data.venue_url = '';
   }
   if (f.has('waitlist_present')) data.waitlist_enabled = f.get('waitlist') === '1' ? 1 : 0;
+  // 支払い方法：online（オンライン決済のみ）／both（オンライン決済と現地払い）／onsite（現地払いのみ）
+  const payMode = ['online', 'both', 'onsite'].includes(f.get('pay_mode')) ? f.get('pay_mode') : data.onsite_enabled ? 'both' : 'online';
+  data.onsite_enabled = payMode === 'online' ? 0 : 1;
+  if (payMode === 'onsite') data.fee_yen = 0;
   // 作成画面の下のボタン：「下書きに保存」は下書き、「イベントを作成」は受付中
   const saveAs = f.get('save_as');
   if (saveAs === 'draft' || saveAs === 'open') data.status = saveAs;
@@ -106,11 +110,10 @@ function parseEventForm(f) {
   else if (!data.venue_name) error = '場所を入れてください。';
   else if (!Number.isInteger(data.capacity) || data.capacity < 1 || data.capacity > 500) error = '定員は1〜500で入れてください。';
   else if (!Number.isInteger(data.fee_yen) || data.fee_yen < 0) error = '参加費は0以上の数で入れてください。';
-  else if (data.onsite_enabled && (!Number.isInteger(data.onsite_fee_yen) || data.onsite_fee_yen < 0)) error = '現地払いの参加費は0以上の数で入れてください。';
+  else if (payMode === 'both' && !(data.fee_yen > 0)) error = 'オンライン決済の参加費を入れてください（無料なら支払い方法を「オンライン決済のみ」にして0円）。';
+  else if (data.onsite_enabled && !(Number.isInteger(data.onsite_fee_yen) && data.onsite_fee_yen > 0)) error = '現地払いの参加費を入れてください（無料なら支払い方法を「オンライン決済のみ」にして0円）。';
   else if (!['draft', 'open', 'closed', 'cancelled'].includes(data.status)) error = '状態が正しくありません。';
   else if (data.venue_url && !/^https?:\/\//.test(data.venue_url)) error = '会場のURLは http:// か https:// で始めてください。';
-  // 無料なら現地払いは使わない
-  if (!(data.fee_yen > 0) || !data.onsite_enabled) data.onsite_enabled = 0;
   if (!Number.isInteger(data.onsite_fee_yen) || data.onsite_fee_yen < 0) data.onsite_fee_yen = 0;
   return { data, error };
 }

@@ -128,11 +128,12 @@ const webhook = (obj, headers) => {
 function jstDate(days) {
   return new Date(Date.now() + 9 * 3600e3 + days * 86400e3).toISOString().slice(0, 10);
 }
+const EVENT_FORM = {
+  title: '有料プレー会', date: '2099-01-17', start_time: '13:00', end_time: '15:00', location: 'テストコート',
+  capacity: '1', fee_yen: '3000', status: 'open', waitlist_present: '1', waitlist: '1',
+};
 async function createEvent(extra = {}) {
-  const r = await adminPost('/admin/events', {
-    title: '有料プレー会', date: '2099-01-17', start_time: '13:00', end_time: '15:00', location: 'テストコート',
-    capacity: '1', fee_yen: '3000', status: 'open', waitlist_present: '1', waitlist: '1', ...extra,
-  });
+  const r = await adminPost('/admin/events', { ...EVENT_FORM, ...extra });
   assert.equal(r.status, 303, await r.text());
   return r.headers.get('Location').match(/\/admin\/events\/([a-z0-9]+)/)[1];
 }
@@ -503,19 +504,19 @@ test('承認制のメール：主催者への知らせと、見送り・期限�
 
 /* ---------- 現地払い ---------- */
 
-test('作成画面：参加費の下に「現地払い」スイッチと現地払いの金額（参加者が作るイベントには出さない）', async () => {
+test('作成画面：参加費の上に「支払い方法」（参加者が作るイベントには出さない）', async () => {
   const adm = await (await req('/admin/events/new', { headers: { Cookie: cookie } })).text();
-  assert.match(adm, /<span class="k">参加費<\/span>[^\n]*\n<label class="opt">[^\n]*<span class="k">現地払い<\/span>[^\n]*name="onsite" value="1" data-onsite>[^\n]*\n<label class="opt" data-onsite-fee>[^\n]*name="onsite_fee_yen"[^\n]*value="3000"/);
-  assert.match(adm, /<dt>現地払い<\/dt><dd>オンにすると/);
-  assert.doesNotMatch(await (await req('/new')).text(), /name="onsite"/);
+  assert.match(adm, /<span class="k">支払い方法<\/span><select name="pay_mode"[^>]*><option class="pm-online" value="online" selected>オンライン決済のみ<\/option><option class="pm-both" value="both">オンライン決済と現地払い<\/option><option class="pm-onsite" value="onsite">現地払いのみ<\/option><\/select><\/label>\n<label class="opt" data-online-fee>[^\n]*name="fee_yen"[^\n]*\n<label class="opt" data-onsite-fee>[^\n]*name="onsite_fee_yen"[^\n]*value="3000"/);
+  assert.match(adm, /<dt>支払い方法<\/dt><dd>オンライン決済のみ：/);
+  assert.doesNotMatch(await (await req('/new')).text(), /name="pay_mode"/);
 });
 
 test('現地払い：事前カードと現地払いの両方の金額を見せ、参加者が選べる。現地払いは Stripe を通さず参加確定', async () => {
-  const ev = await createEvent({ capacity: '3', onsite: '1', onsite_fee_yen: '3500' });
+  const ev = await createEvent({ capacity: '3', pay_mode: 'both', onsite_fee_yen: '3500' });
   const row = await DB.prepare('SELECT onsite_enabled, onsite_fee_yen FROM events WHERE id = ?').bind(ev).first();
   assert.deepEqual([row.onsite_enabled, row.onsite_fee_yen], [1, 3500]);
   const page = await (await req(`/e/${ev}`)).text();
-  assert.match(page, /<span>事前カード払い<\/span><b>3,000円<\/b><span>当日現地払い<\/span><b>3,500円<\/b>/);
+  assert.match(page, /<span>オンライン決済<\/span><b>3,000円<\/b><span>現地払い<\/span><b>3,500円<\/b>/);
   const ap = await (await req(`/e/${ev}/apply`)).text();
   assert.match(ap, /<input type="radio" name="pay_method" value="card" checked>[\s\S]*3,000円[\s\S]*<input type="radio" name="pay_method" value="onsite">[\s\S]*3,500円/);
   assert.match(ap, />この内容で申し込む</);
@@ -532,7 +533,7 @@ test('現地払い：事前カードと現地払いの両方の金額を見せ�
   assert.match(rp, /3,500円<br><span class="muted">現地払い：当日、会場でお支払いください<\/span>/);
   const adm = await (await req(`/admin/events/${ev}`, { headers: { Cookie: cookie } })).text();
   assert.match(adm, /現地払い 3,500円/);
-  assert.match(adm, /3,000円（事前カード払い）<br>3,500円（当日現地払い）/);
+  assert.match(adm, /3,000円（オンライン決済）<br>3,500円（現地払い）/);
   assert.match(await (await req(`/admin/events/${ev}/registrations.csv`, { headers: { Cookie: cookie } })).text(), /,現地払い,3500,/);
 
   // カードを選んだ人はこれまでどおり支払い画面へ
@@ -556,8 +557,37 @@ test('現地払い：オフのイベントや無料のイベントでは選べ�
   const r = await post(`/e/${ev}/apply`, { name: '勝手 三郎', email: 'onsite3@example.com', phone: '090-1234-5678', note: '', website: '', pay_method: 'onsite' });
   assert.match(r.headers.get('Location'), /^https:\/\/checkout\.stripe\.com\//, '現地払いがオフならカード払い');
   assert.equal((await regByEmail('onsite3@example.com')).pay_method, 'card');
-  const free = await createEvent({ fee_yen: '0', onsite: '1', onsite_fee_yen: '1000' });
-  assert.equal((await DB.prepare('SELECT onsite_enabled FROM events WHERE id = ?').bind(free).first()).onsite_enabled, 0);
+  // 「オンライン決済と現地払い」でオンライン決済が0円、現地払いが0円は保存しない
+  const bad = await adminPost('/admin/events', { ...EVENT_FORM, fee_yen: '0', pay_mode: 'both', onsite_fee_yen: '1000' });
+  assert.equal(bad.status, 400);
+  assert.match(await bad.text(), /オンライン決済の参加費を入れてください/);
+  const bad2 = await adminPost('/admin/events', { ...EVENT_FORM, pay_mode: 'onsite', onsite_fee_yen: '0' });
+  assert.equal(bad2.status, 400);
+  assert.match(await bad2.text(), /現地払いの参加費を入れてください/);
+});
+
+test('現地払いのみ：オンライン決済なしで現地払いの金額を見せ、申し込んだらそのまま参加確定', async () => {
+  const ev = await createEvent({ capacity: '3', pay_mode: 'onsite', fee_yen: '3000', onsite_fee_yen: '2500' });
+  const row = await DB.prepare('SELECT fee_yen, onsite_enabled, onsite_fee_yen FROM events WHERE id = ?').bind(ev).first();
+  assert.deepEqual({ ...row }, { fee_yen: 0, onsite_enabled: 1, onsite_fee_yen: 2500 });
+  const page = await (await req(`/e/${ev}`)).text();
+  assert.match(page, /2,500円<br><span class="muted">現地払い：当日、会場でお支払いください<\/span>/);
+  assert.doesNotMatch(page, /キャンセル規定/);
+  assert.match(await (await req('/')).text(), /<span class="badge fee">2,500円<\/span>/);
+  const ap = await (await req(`/e/${ev}/apply`)).text();
+  assert.doesNotMatch(ap, /name="pay_method"/);
+  assert.match(ap, /参加費（2,500円）は、当日、会場でお支払いください/);
+  assert.match(ap, />この内容で申し込む</);
+  const before = stripe.created.length;
+  const r = await post(`/e/${ev}/apply`, { name: '現地 四郎', email: 'onsite4@example.com', phone: '090-1234-5678', note: '', website: '', pay_method: 'card' });
+  assert.match(r.headers.get('Location'), /^\/r\/[a-z0-9]+\?done=apply/);
+  assert.equal(stripe.created.length, before);
+  const a = await regByEmail('onsite4@example.com');
+  assert.deepEqual([a.status, a.pay_method, a.pay_state, a.amount_yen], ['confirmed', 'onsite', null, 2500]);
+  const adm = await (await req(`/admin/events/${ev}`, { headers: { Cookie: cookie } })).text();
+  assert.match(adm, /2,500円（現地払いのみ）/);
+  const edit = await (await req(`/admin/events/${ev}/edit`, { headers: { Cookie: cookie } })).text();
+  assert.match(edit, /<option class="pm-onsite" value="onsite" selected>/);
 });
 
 test('現地払いのメール：金額と「当日、会場でお支払いください」', async () => {

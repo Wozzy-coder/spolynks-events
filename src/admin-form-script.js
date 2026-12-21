@@ -138,11 +138,12 @@ export const ADMIN_FORM_JS = `(() => {
   q('[data-cover-remove]').addEventListener('click', () => {
     cin.value = ''; cimg.removeAttribute('src'); cover.classList.remove('has'); rmFlag.value = '1';
   });
-  // 現地払いの金額の欄は、スイッチがオンのときだけ CSS で出す。空のままオンにしたら、カードと同じ額を入れておく
-  const onsite = q('[data-onsite]'), onsiteFee = q('[data-onsite-fee] input');
-  if (onsite && onsiteFee) onsite.addEventListener('change', () => {
-    const fee = q('[name=fee_yen]');
-    if (onsite.checked && !onsiteFee.value && fee) onsiteFee.value = fee.value;
+  // 支払い方法：選んだ方法の金額の欄だけを CSS で出す。出てきた欄が空（0）なら、もう一方の金額を入れておく
+  const mode = q('[data-paymode]'), fee = q('[name=fee_yen]'), onsiteFee = q('[name=onsite_fee_yen]');
+  if (mode && fee && onsiteFee) mode.addEventListener('change', () => {
+    const empty = (el) => !(Number(el.value) > 0);
+    if (mode.value !== 'online' && empty(onsiteFee) && !empty(fee)) onsiteFee.value = fee.value;
+    if (mode.value !== 'onsite' && empty(fee) && !empty(onsiteFee)) fee.value = onsiteFee.value;
   });
   const pill = q('[data-pill]');
   if (pill) pill.addEventListener('change', () => { pill.className = 'pill st-' + pill.value; });
