@@ -679,8 +679,8 @@ const FORM_CSS = `
 .opt select{flex:none;width:auto;min-width:0;border:0;padding:8px 20px 8px 0;text-align:right;text-align-last:right;cursor:pointer;background:transparent url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M3 4.5l3 3 3-3' fill='none' stroke='%23092742' stroke-width='1.6'/%3E%3C/svg%3E") no-repeat right 2px center/12px}
 .opt select:focus{outline:none;box-shadow:inset 0 -2px 0 var(--lime)}
 .opt+.fee-lock,.fee-lock+.opt{border-top:1px solid var(--line)}
-.box:has(.pm-online:checked) [data-onsite-fee],.box:has(.pm-onsite:checked) [data-online-fee]{display:none}
-.box:not(:has(.pm-both:checked)) .k-both,.box:has(.pm-both:checked) .k-one{display:none}
+.box[data-free] [data-paid],.box:has(.pm-online:checked) [data-onsite-fee]{display:none}
+.box:not(:has(.pm-both:checked)) .k-both,.box[data-free] .k-both,.box:has(.pm-both:checked):not([data-free]) .k-one{display:none}
 .opt .k{white-space:nowrap}
 @media (max-width:430px){.opt.pm{flex-wrap:wrap;padding-bottom:10px}.opt.pm select{flex:1 1 100%;margin-left:32px;text-align:left;text-align-last:left;background-color:#f2f5f8;border-radius:10px;padding:8px 32px 8px 12px;background-position:right 12px center}}
 .fee-lock .stripe{display:none;padding:14px 16px 16px;border-top:1px solid var(--line);background:#f7f9fb}
@@ -740,9 +740,9 @@ const FORM_CSS = `
 @starting-style{.help-modal:popover-open::backdrop{background:rgba(9,39,66,0)}}
 .help-close{transition:transform .25s var(--spring),background-color .2s}
 .help-close:hover{transform:rotate(90deg);box-shadow:none;background:#e2e8ef}
-[data-online-fee],[data-onsite-fee]{max-height:80px;overflow:hidden;transition:opacity .25s var(--ease),max-height .3s var(--ease),min-height .3s var(--ease),padding .3s var(--ease),display .3s allow-discrete}
-@starting-style{[data-online-fee],[data-onsite-fee]{opacity:0;max-height:0;min-height:0;padding-top:0;padding-bottom:0}}
-.box:has(.pm-online:checked) [data-onsite-fee],.box:has(.pm-onsite:checked) [data-online-fee]{opacity:0;max-height:0;min-height:0;padding-top:0;padding-bottom:0}
+[data-paid]{max-height:120px;overflow:hidden;transition:opacity .25s var(--ease),max-height .3s var(--ease),min-height .3s var(--ease),padding .3s var(--ease),display .3s allow-discrete}
+@starting-style{[data-paid]{opacity:0;max-height:0;min-height:0;padding-top:0;padding-bottom:0}}
+.box[data-free] [data-paid],.box:has(.pm-online:checked) [data-onsite-fee]{opacity:0;max-height:0;min-height:0;padding-top:0;padding-bottom:0}
 .loc-list:not([hidden]){animation:drop .2s var(--ease)}
 .loc-list button{transition:background-color .15s}
 .loc-list button:hover,.loc-list button:active{box-shadow:none;transform:none}
@@ -767,6 +767,16 @@ export const VIS_NOTE = {
   private: 'URL を知っている人だけが開けます（一覧には出ません）',
 };
 
+/** 現地払いの金額の選択肢：オンライン決済と同じ金額から ONSITE_MAX_EXTRA 円高いまで（100円ごと）。この外は選べない */
+export function onsiteFeeOpts(fee, cur) {
+  const out = [];
+  for (let d = 0; d <= ONSITE_MAX_EXTRA; d += 100) {
+    const v = fee + d;
+    out.push(`<option value="${v}"${v === cur ? ' selected' : ''}>${esc(yen(v))}${d ? `（+${d}円）` : '（同額）'}</option>`);
+  }
+  return out.join('');
+}
+
 /** 対象レベルの選択肢（先頭は「指定なし」＝空） */
 const LEVELS = ['指定なし', '初めての方', '初心者〜中級者', '中級者以上', 'どなたでも'];
 function levelOpts(cur) {
@@ -787,11 +797,15 @@ function settingsHelp(host) {
     ['対象レベル', `${LEVELS.slice(1).join('・')}から選べます。イベントのページに表示します（指定なしなら出しません）。`],
     host
       ? ['参加費', 'いまは無料だけです。Stripe アカウントをつなぐと有料にできます。']
+      : ['参加費', '0円なら無料のイベントです。金額を入れると、支払い方法を選べます。'],
+    ...(host
+      ? []
       : [
-          '支払い方法',
-          `オンライン決済のみ：申込みのときにカードで払います（参加費0円なら無料のイベント）。オンライン決済と現地払い：参加者が申込みのときにどちらで払うか選べます。現地払いは、オンライン決済と同じ金額から${ONSITE_MAX_EXTRA}円高いまでにできます。現地払いのみ：当日、会場で払います。オンライン決済はありません。`,
-        ],
-    ...(host ? [] : [['参加費', '支払い方法に合わせて金額を入れます。']]),
+          [
+            '支払い方法',
+            `オンライン決済のみ：申込みのときにカードで払います。オンライン決済と現地払い：参加者が申込みのときにどちらで払うか選べます。現地払いの金額は、オンライン決済と同じ金額から${ONSITE_MAX_EXTRA}円高いまでの中から選びます。`,
+          ],
+        ]),
     ['定員', '定員に達したら満員です。'],
     ['承認制', `オンにすると、申込みは「承認待ち」になり、承認した人だけ参加確定です。${host ? '' : '有料のオンライン決済は承認したときに引き落とし、見送ると請求されません。'}`],
     ['キャンセル待ち', '満員のあとも申込みを受け、空きが出たら申込み順に繰り上げます。'],
@@ -827,6 +841,8 @@ export function adminEventForm(e, { error = '', mapsKey = '', host = null } = {}
   const startT = (e?.starts_at || '').slice(11, 16) || '13:00';
   const endT = (e?.ends_at || '').slice(11, 16) || '15:00';
   const status = e?.status || (host ? 'open' : 'draft');
+  // 参加費は0円（無料）から。有料にしたときだけ支払い方法を選ぶ（前の「現地払いのみ」は無料として開く）
+  const formFee = host ? 0 : Math.max(0, Number(e?.fee_yen) || 0);
   const statusOpts = [
     ['draft', '下書き'],
     ['open', '受付中'],
@@ -873,7 +889,7 @@ ${isNew ? '' : `<select class="pill st-${status}" name="status" aria-label="公�
 <div class="box desc-box">${ICON.text}<textarea name="description" maxlength="4000" placeholder="説明を追加（内容・持ち物・集合場所など）" aria-label="説明">${v('description')}</textarea></div>
 
 <div class="opts-h">設定${settingsHelp(host)}</div>
-<div class="box">
+<div class="box"${formFee > 0 ? '' : ' data-free'}>
 <label class="opt">${ICON.globe}<span class="k">公開範囲</span><select name="visibility" aria-label="公開範囲" data-vis>${[
     ['public', '公開'],
     ['private', '限定公開'],
@@ -884,15 +900,14 @@ ${isNew ? '' : `<select class="pill st-${status}" name="status" aria-label="公�
 ${
   host
     ? `<div class="fee-lock" data-fee-lock><label class="opt">${ICON.yen}<span class="k">参加費</span><input class="opt-n" name="fee_yen" type="number" value="0" readonly aria-describedby="stripe-note" data-fee-input><span class="u">円</span></label>${STRIPE_PANEL}</div>`
-    : `<label class="opt pm">${ICON.card}<span class="k">支払い方法</span><select name="pay_mode" aria-label="支払い方法" data-paymode>${[
+    : `<label class="opt">${ICON.yen}<span class="k"><span class="k-one">参加費</span><span class="k-both">オンライン決済</span></span><input class="opt-n" name="fee_yen" type="number" min="0" max="1000000" step="100" inputmode="numeric" placeholder="0" value="${esc(formFee)}" data-fee><span class="u">円</span></label>
+<label class="opt pm" data-paid>${ICON.card}<span class="k">支払い方法</span><select name="pay_mode" aria-label="支払い方法" data-paymode>${[
         ['online', 'オンライン決済のみ'],
         ['both', 'オンライン決済と現地払い'],
-        ['onsite', '現地払いのみ'],
       ]
-        .map(([k, l]) => `<option class="pm-${k}" value="${k}"${payMode(e) === k ? ' selected' : ''}>${l}</option>`)
+        .map(([k, l]) => `<option class="pm-${k}" value="${k}"${(e?.onsite_enabled && formFee > 0 ? 'both' : 'online') === k ? ' selected' : ''}>${l}</option>`)
         .join('')}</select></label>
-<label class="opt" data-online-fee>${ICON.yen}<span class="k"><span class="k-one">参加費</span><span class="k-both">オンライン決済</span></span><input class="opt-n" name="fee_yen" type="number" min="0" max="1000000" step="100" inputmode="numeric" placeholder="0" value="${esc(e && payMode(e) === 'onsite' ? '' : (e?.fee_yen ?? 3000))}"><span class="u">円</span></label>
-<label class="opt" data-onsite-fee>${ICON.yen}<span class="k"><span class="k-one">参加費</span><span class="k-both">現地払い</span></span><input class="opt-n" name="onsite_fee_yen" type="number" min="0" max="1000000" step="100" inputmode="numeric" placeholder="0" value="${esc(e?.onsite_enabled ? e.onsite_fee_yen : (e?.fee_yen ?? 3000))}"><span class="u">円</span></label>`
+<label class="opt" data-paid data-onsite-fee>${ICON.yen}<span class="k">現地払い</span><select name="onsite_fee_yen" aria-label="現地払いの参加費" data-onsite-select data-base="${esc(formFee)}">${onsiteFeeOpts(formFee, e?.onsite_enabled ? Number(e.onsite_fee_yen) : formFee)}</select></label>`
 }
 <label class="opt">${ICON.users}<span class="k">定員</span><input class="opt-n" name="capacity" type="number" min="1" max="500" required inputmode="numeric" value="${v('capacity', 12)}"><span class="u">名</span></label>
 <label class="opt">${ICON.check}<span class="k">承認制</span><span class="sw"><input type="checkbox" name="approval" value="1"${e?.approval_required ? ' checked' : ''}><span></span></span></label>

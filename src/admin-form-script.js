@@ -140,22 +140,24 @@ export const ADMIN_FORM_JS = `(() => {
   q('[data-cover-remove]').addEventListener('click', () => {
     cin.value = ''; cimg.removeAttribute('src'); cover.classList.remove('has'); rmFlag.value = '1';
   });
-  // 支払い方法：選んだ方法の金額の欄だけを CSS で出す。出てきた欄が空（0）なら、もう一方の金額を入れておく
-  const mode = q('[data-paymode]'), fee = q('[name=fee_yen]'), onsiteFee = q('[name=onsite_fee_yen]');
-  if (mode && fee && onsiteFee) mode.addEventListener('change', () => {
-    if (mode.value !== 'online' && empty(onsiteFee) && !empty(fee)) onsiteFee.value = fee.value;
-    if (mode.value !== 'onsite' && empty(fee) && !empty(onsiteFee)) fee.value = onsiteFee.value;
-    clamp();
-  });
-  // 「オンライン決済と現地払い」：現地払いはオンライン決済と同じ〜ONSITE_MAX_EXTRA 円高いまで（サーバーでも確かめる）
-  const clamp = () => {
-    if (!mode || mode.value !== 'both' || empty(fee) || onsiteFee.value === '') return;
-    const f = Number(fee.value), o = Number(onsiteFee.value);
-    if (o < f) onsiteFee.value = f;
-    else if (o > f + ${ONSITE_MAX_EXTRA}) onsiteFee.value = f + ${ONSITE_MAX_EXTRA};
-  };
-  const empty = (el) => !(Number(el.value) > 0);
-  if (mode && fee && onsiteFee) { fee.addEventListener('change', clamp); onsiteFee.addEventListener('change', clamp); }
+  // 参加費：0円なら無料（支払い方法と現地払いの欄は CSS で隠す）。金額を変えたら、現地払いの選択肢を
+  // 「同じ金額〜${ONSITE_MAX_EXTRA}円高いまで」で作り直す（上乗せの額はそのまま引き継ぐ）。この外の金額は選べない
+  const fee = q('[data-fee]'), onsiteSel = q('[data-onsite-select]');
+  if (fee && onsiteSel) {
+    const box = fee.closest('.box');
+    const yen = (n) => n.toLocaleString('ja-JP') + '円';
+    const rebuild = () => {
+      const f = Math.max(0, Math.floor(Number(fee.value) || 0));
+      box.toggleAttribute('data-free', !(f > 0));
+      const base = Number(onsiteSel.dataset.base) || 0;
+      const extra = Math.min(Math.max((Number(onsiteSel.value) || base) - base, 0), ${ONSITE_MAX_EXTRA});
+      onsiteSel.textContent = '';
+      for (let d = 0; d <= ${ONSITE_MAX_EXTRA}; d += 100) onsiteSel.add(new Option(yen(f + d) + (d ? '（+' + d + '円）' : '（同額）'), String(f + d)));
+      onsiteSel.value = String(f + Math.round(extra / 100) * 100);
+      onsiteSel.dataset.base = String(f);
+    };
+    fee.addEventListener('input', rebuild);
+  }
   const pill = q('[data-pill]');
   if (pill) pill.addEventListener('change', () => { pill.className = 'pill st-' + pill.value; });
   const st = q('[name=start_time]'), en = q('[name=end_time]');

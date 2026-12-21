@@ -95,10 +95,9 @@ function parseEventForm(f) {
     data.venue_url = '';
   }
   if (f.has('waitlist_present')) data.waitlist_enabled = f.get('waitlist') === '1' ? 1 : 0;
-  // 支払い方法：online（オンライン決済のみ）／both（オンライン決済と現地払い）／onsite（現地払いのみ）
-  const payMode = ['online', 'both', 'onsite'].includes(f.get('pay_mode')) ? f.get('pay_mode') : data.onsite_enabled ? 'both' : 'online';
-  data.onsite_enabled = payMode === 'online' ? 0 : 1;
-  if (payMode === 'onsite') data.fee_yen = 0;
+  // 支払い方法：online（オンライン決済のみ）／both（オンライン決済と現地払い）。参加費0円なら無料で、現地払いもなし
+  const payMode = ['online', 'both'].includes(f.get('pay_mode')) ? f.get('pay_mode') : data.onsite_enabled ? 'both' : 'online';
+  data.onsite_enabled = payMode === 'both' && data.fee_yen > 0 ? 1 : 0;
   // 作成画面の下のボタン：「下書きに保存」は下書き、「イベントを作成」は受付中
   const saveAs = f.get('save_as');
   if (saveAs === 'draft' || saveAs === 'open') data.status = saveAs;
@@ -110,9 +109,7 @@ function parseEventForm(f) {
   else if (!data.venue_name) error = '場所を入れてください。';
   else if (!Number.isInteger(data.capacity) || data.capacity < 1 || data.capacity > 500) error = '定員は1〜500で入れてください。';
   else if (!Number.isInteger(data.fee_yen) || data.fee_yen < 0) error = '参加費は0以上の数で入れてください。';
-  else if (payMode === 'both' && !(data.fee_yen > 0)) error = 'オンライン決済の参加費を入れてください（無料なら支払い方法を「オンライン決済のみ」にして0円）。';
-  else if (data.onsite_enabled && !(Number.isInteger(data.onsite_fee_yen) && data.onsite_fee_yen > 0)) error = '現地払いの参加費を入れてください（無料なら支払い方法を「オンライン決済のみ」にして0円）。';
-  else if (payMode === 'both' && (data.onsite_fee_yen < data.fee_yen || data.onsite_fee_yen > data.fee_yen + pay.ONSITE_MAX_EXTRA))
+  else if (data.onsite_enabled && (!Number.isInteger(data.onsite_fee_yen) || data.onsite_fee_yen < data.fee_yen || data.onsite_fee_yen > data.fee_yen + pay.ONSITE_MAX_EXTRA))
     error = `現地払いの参加費は、オンライン決済と同じ金額から${pay.ONSITE_MAX_EXTRA}円高いまでの範囲で入れてください（${data.fee_yen.toLocaleString('ja-JP')}〜${(data.fee_yen + pay.ONSITE_MAX_EXTRA).toLocaleString('ja-JP')}円）。`;
   else if (!['draft', 'open', 'closed', 'cancelled'].includes(data.status)) error = '状態が正しくありません。';
   else if (data.venue_url && !/^https?:\/\//.test(data.venue_url)) error = '会場のURLは http:// か https:// で始めてください。';
