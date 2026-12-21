@@ -132,10 +132,6 @@ export const ADMIN_FORM_JS = `(() => {
   q('[data-cover-remove]').addEventListener('click', () => {
     cin.value = ''; cimg.removeAttribute('src'); cover.classList.remove('has'); rmFlag.value = '1';
   });
-  const vis = q('[data-vis]'), visNote = q('[data-vis-note]');
-  if (vis && visNote) vis.addEventListener('change', () => {
-    visNote.textContent = vis.value === 'private' ? 'URL を知っている人だけが開けます（一覧には出ません）' : 'Spolynk Spot のイベント一覧に載ります';
-  });
   // 現地払いの金額の欄は、スイッチがオンのときだけ CSS で出す。空のままオンにしたら、カードと同じ額を入れておく
   const onsite = q('[data-onsite]'), onsiteFee = q('[data-onsite-fee] input');
   if (onsite && onsiteFee) onsite.addEventListener('change', () => {

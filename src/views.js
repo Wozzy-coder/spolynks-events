@@ -605,7 +605,15 @@ const FORM_CSS = `
 .desc-box{display:flex;gap:12px;padding:14px 16px;align-items:flex-start}
 .desc-box textarea{border:0;padding:0;min-height:110px;resize:vertical;background:transparent}
 .desc-box textarea:focus{outline:none}
-.opts-h{font-size:13px;color:var(--gray);font-weight:700;margin:22px 4px 6px}
+.opts-h{font-size:13px;color:var(--gray);font-weight:700;margin:22px 4px 6px;display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.help{display:contents}
+.help summary{list-style:none;cursor:pointer;width:20px;height:20px;border-radius:50%;border:1.5px solid var(--gray);color:var(--gray);font-size:12px;font-weight:800;line-height:17px;text-align:center}
+.help summary::-webkit-details-marker{display:none}
+.help[open] summary{background:var(--navy);border-color:var(--navy);color:var(--white)}
+.help dl{flex-basis:100%;margin:6px 0 0;padding:12px 14px;background:#fff;border:1px solid var(--line);border-radius:12px;color:var(--navy);font-weight:400;font-size:13px;line-height:1.6}
+.help dt{font-weight:700}
+.help dd{margin:0 0 8px}
+.help dd:last-child{margin:0}
 .opt{display:flex;align-items:center;gap:12px;padding:4px 16px;min-height:54px}
 .opt+.opt{border-top:1px solid var(--line)}
 .opt .k{flex:1;font-weight:700;font-size:15px}
@@ -665,6 +673,28 @@ export const VIS_NOTE = {
   public: `${SERVICE_NAME} のイベント一覧に載ります`,
   private: 'URL を知っている人だけが開けます（一覧には出ません）',
 };
+
+/** 「設定」の横の「？」。押すと各項目の説明が開く（JS なしで動く） */
+function settingsHelp(host) {
+  const items = [
+    ['公開範囲', `公開：${VIS_NOTE.public}。限定公開：${VIS_NOTE.private}。`],
+    ['対象レベル', 'イベントのページに表示します。空欄なら「指定なし」です。'],
+    host
+      ? ['参加費', 'いまは無料だけです。Stripe アカウントをつなぐと有料にできます。']
+      : ['参加費', '事前にカードで払う金額です。0円なら無料のイベントになります。'],
+    ...(host
+      ? []
+      : [
+          ['現地払いも受け付ける', 'オンにすると、参加者が申込みのときに「当日、会場で払う」も選べます。'],
+          ['現地払いの参加費', '当日、会場で払う金額です。カード払いと違う金額にできます。'],
+        ]),
+    ['定員', '定員に達したら満員です。'],
+    ['承認制', `オンにすると、申込みは「承認待ち」になり、承認した人だけ参加確定です。${host ? '' : '有料のカード払いは承認したときに引き落とし、見送ると請求されません。'}`],
+    ['キャンセル待ち', '満員のあとも申込みを受け、空きが出たら申込み順に繰り上げます。'],
+    ['申込み締切', '空欄なら開始時刻まで受け付けます。'],
+  ];
+  return `<details class="help"><summary aria-label="設定の説明">?</summary><dl>${items.map(([k, t]) => `<dt>${esc(k)}</dt><dd>${esc(t)}</dd>`).join('')}</dl></details>`;
+}
 
 /** 参加者が作るイベントで、参加費を変えようとしたときに出す Stripe の案内（ボタンは準備中） */
 const STRIPE_PANEL = `<div class="stripe" id="stripe-note">
@@ -734,9 +764,9 @@ export function adminEventForm(e, { error = '', mapsKey = '', host = null } = {}
 
 <div class="box desc-box">${ICON.text}<textarea name="description" maxlength="4000" placeholder="説明を追加（内容・持ち物・集合場所など）" aria-label="説明">${v('description')}</textarea></div>
 
-<div class="opts-h">設定</div>
+<div class="opts-h">設定${settingsHelp(host)}</div>
 <div class="box">
-<label class="opt">${ICON.globe}<span class="k">公開範囲<small data-vis-note>${e?.visibility === 'private' ? VIS_NOTE.private : VIS_NOTE.public}</small></span><select name="visibility" aria-label="公開範囲" data-vis>${[
+<label class="opt">${ICON.globe}<span class="k">公開範囲</span><select name="visibility" aria-label="公開範囲" data-vis>${[
     ['public', '公開'],
     ['private', '限定公開'],
   ]
@@ -745,15 +775,15 @@ export function adminEventForm(e, { error = '', mapsKey = '', host = null } = {}
 <label class="opt">${ICON.level}<span class="k">対象レベル</span><input name="level" maxlength="40" placeholder="指定なし" list="levels" value="${v('level')}"></label>
 ${
   host
-    ? `<div class="fee-lock" data-fee-lock><label class="opt">${ICON.yen}<span class="k">参加費<small>Stripe アカウントをつなぐと有料にできます</small></span><input name="fee_yen" type="number" value="0" readonly aria-describedby="stripe-note" data-fee-input><span class="u">円</span></label>${STRIPE_PANEL}</div>`
-    : `<label class="opt">${ICON.yen}<span class="k">参加費<small>事前にカードで払う金額</small></span><input name="fee_yen" type="number" min="0" max="1000000" step="100" inputmode="numeric" placeholder="0" value="${v('fee_yen', 3000)}"><span class="u">円</span></label>
-<label class="opt">${ICON.yen}<span class="k">現地払いも受け付ける<small>参加者が、当日会場で払うこともできます</small></span><span class="sw"><input type="checkbox" name="onsite" value="1"${e?.onsite_enabled ? ' checked' : ''} data-onsite><span></span></span></label>
-<label class="opt" data-onsite-fee>${ICON.yen}<span class="k">現地払いの参加費<small>当日、会場で払う金額</small></span><input name="onsite_fee_yen" type="number" min="0" max="1000000" step="100" inputmode="numeric" placeholder="0" value="${esc(e?.onsite_enabled ? e.onsite_fee_yen : (e?.fee_yen ?? 3000))}"><span class="u">円</span></label>`
+    ? `<div class="fee-lock" data-fee-lock><label class="opt">${ICON.yen}<span class="k">参加費</span><input name="fee_yen" type="number" value="0" readonly aria-describedby="stripe-note" data-fee-input><span class="u">円</span></label>${STRIPE_PANEL}</div>`
+    : `<label class="opt">${ICON.yen}<span class="k">参加費</span><input name="fee_yen" type="number" min="0" max="1000000" step="100" inputmode="numeric" placeholder="0" value="${v('fee_yen', 3000)}"><span class="u">円</span></label>
+<label class="opt">${ICON.yen}<span class="k">現地払いも受け付ける</span><span class="sw"><input type="checkbox" name="onsite" value="1"${e?.onsite_enabled ? ' checked' : ''} data-onsite><span></span></span></label>
+<label class="opt" data-onsite-fee>${ICON.yen}<span class="k">現地払いの参加費</span><input name="onsite_fee_yen" type="number" min="0" max="1000000" step="100" inputmode="numeric" placeholder="0" value="${esc(e?.onsite_enabled ? e.onsite_fee_yen : (e?.fee_yen ?? 3000))}"><span class="u">円</span></label>`
 }
 <label class="opt">${ICON.users}<span class="k">定員</span><input name="capacity" type="number" min="1" max="500" required inputmode="numeric" value="${v('capacity', 12)}"><span class="u">名</span></label>
-<label class="opt">${ICON.check}<span class="k">承認制<small>承認した人だけ参加確定${host ? '' : '（有料は承認したときに引き落とし）'}</small></span><span class="sw"><input type="checkbox" name="approval" value="1"${e?.approval_required ? ' checked' : ''}><span></span></span></label>
-<label class="opt">${ICON.wait}<span class="k">キャンセル待ち<small>満員のあとも申込みを受け、空きが出たら順に繰り上げ</small></span><span class="sw"><input type="checkbox" name="waitlist" value="1"${e?.waitlist_enabled === 0 ? '' : ' checked'}><span></span></span></label>
-<label class="opt wide">${ICON.stop}<span class="k">申込み締切<small>空欄なら開始時刻まで</small></span><input name="apply_deadline" type="datetime-local" value="${v('apply_deadline')}"></label>
+<label class="opt">${ICON.check}<span class="k">承認制</span><span class="sw"><input type="checkbox" name="approval" value="1"${e?.approval_required ? ' checked' : ''}><span></span></span></label>
+<label class="opt">${ICON.wait}<span class="k">キャンセル待ち</span><span class="sw"><input type="checkbox" name="waitlist" value="1"${e?.waitlist_enabled === 0 ? '' : ' checked'}><span></span></span></label>
+<label class="opt wide">${ICON.stop}<span class="k">申込み締切</span><input name="apply_deadline" type="datetime-local" value="${v('apply_deadline')}"></label>
 </div>
 <datalist id="levels"><option value="はじめての方"><option value="初心者〜中級者"><option value="中級者以上"><option value="どなたでも"></datalist>
 ${
