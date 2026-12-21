@@ -9,7 +9,9 @@ export const HOLD_PROMOTED_HOURS = 12; // キャンセル待ちから繰り上�
 
 export const stripeOn = (env) => !!env.STRIPE_SECRET_KEY;
 /** このイベントの申込みでカード払いを求めるか */
-export const needsPayment = (env, e) => stripeOn(env) && e.created_by !== 'host' && Number(e.fee_yen) > 0;
+export const needsPayment = (env, e) => stripeOn(env) && e.created_by !== 'host' && Number(e.fee_yen) > 0 && !isOnsite(e);
+/** 参加費を当日、会場で払うイベントか（サイトでは決済しない） */
+export const isOnsite = (e) => !!e && e.payment_method === 'onsite' && Number(e.fee_yen) > 0;
 
 export const isoIn = (ms) => new Date(Date.now() + ms).toISOString();
 

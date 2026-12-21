@@ -497,3 +497,91 @@ test('承認制のメール：主催者への知らせと、見送り・期限�
   assert.match(p.subject, /カード情報の入力をお待ちしています/);
   assert.match(p.html, />カード情報の入力へ進む</);
 });
+
+test('現地払い：Stripe を使わず申し込んだら参加確定。画面・メールに「当日、会場でお支払いください」', async () => {
+  const before = stripe.created.length;
+  const id = await createEvent({ title: '現地払いの試打会', fee_yen: '500', capacity: '2', payment_method: 'onsite' });
+  assert.equal((await DB.prepare('SELECT payment_method FROM events WHERE id = ?').bind(id).first()).payment_method, 'onsite');
+  // 編集画面で「現地払い」が選ばれている
+  assert.match(await (await req(`/admin/events/${id}/edit`, { headers: { Cookie: cookie } })).text(), /<option value="onsite" selected>現地払い<\/option>/);
+
+  const page = await (await req(`/e/${id}`)).text();
+  assert.match(page, /500円<br><span class="muted">当日、会場でお支払いください<\/span>/);
+  assert.doesNotMatch(page, /キャンセル規定/);
+  assert.doesNotMatch(page, /準備中/);
+  const ap = await (await req(`/e/${id}/apply`)).text();
+  assert.match(ap, /参加費（500円）は、当日、会場でお支払いください/);
+  assert.match(ap, />この内容で申し込む</);
+  assert.doesNotMatch(ap, /お支払いへ進む/);
+
+  const a = await apply(id, '現地 一郎', 'onsite1@example.com');
+  assert.equal(a.status, 303);
+  assert.match(a.headers.get('Location'), /^\/r\//, 'Stripe の支払い画面には行かない');
+  assert.equal(stripe.created.length, before, 'Checkout Session を作らない');
+  const r = await regByEmail('onsite1@example.com');
+  assert.deepEqual([r.status, r.pay_state, r.hold_until, r.approval], ['confirmed', null, null, null]);
+  const rp = await (await req(`/r/${r.manage_token}`)).text();
+  assert.match(rp, /参加確定/);
+  assert.match(rp, /500円<br><span class="muted">当日、会場でお支払いください<\/span>/);
+  assert.doesNotMatch(rp, /キャンセル規定/);
+  assert.doesNotMatch(rp, /\/pay"/);
+  assert.match(await (await req(`/r/${r.manage_token}/cancel`)).text(), /現地払いのため、キャンセル料はかかりません/);
+
+  // 主催者画面と CSV
+  const admin = await (await req(`/admin/events/${id}`, { headers: { Cookie: cookie } })).text();
+  assert.match(admin, /現地払い（当日、会場で受け取り）/);
+  assert.match(await (await req(`/admin/events/${id}/registrations.csv`, { headers: { Cookie: cookie } })).text(), /onsite1@example\.com.*,現地払い,,/);
+
+  // 申込みがあるあいだは、支払い方法を変えられない
+  const ch = await adminPost(`/admin/events/${id}`, {
+    title: '現地払いの試打会', date: '2099-01-17', start_time: '13:00', end_time: '15:00', location: 'テストコート',
+    capacity: '2', fee_yen: '500', status: 'open', waitlist_present: '1', waitlist: '1', payment_method: 'card',
+  });
+  assert.equal(ch.status, 400);
+  assert.match(await ch.text(), /支払い方法は変えられません/);
+  assert.equal((await DB.prepare('SELECT payment_method FROM events WHERE id = ?').bind(id).first()).payment_method, 'onsite');
+
+  // 本人が取り消しても返金の手続きはない
+  assert.equal((await post(`/r/${r.manage_token}/cancel`, {})).status, 303);
+  assert.equal((await regByEmail('onsite1@example.com')).status, 'cancelled');
+  assert.equal(stripe.refunds.filter((x) => x.metadata?.registration_id === r.id).length, 0);
+});
+
+test('現地払い＋承認制：カードなしで承認待ち、承認したら参加確定', async () => {
+  const before = stripe.created.length;
+  const capturedBefore = stripe.captured.length;
+  const id = await createEvent({ title: '承認制の現地払い', fee_yen: '300', payment_method: 'onsite', approval: '1' });
+  const page = await (await req(`/e/${id}`)).text();
+  assert.match(page, /当日、会場でお支払いください/);
+  assert.doesNotMatch(page, /仮押さえ/);
+  assert.match(await (await req(`/e/${id}/apply`)).text(), />この内容で申し込む</);
+  await apply(id, '承認 花子', 'onsite-ap@example.com');
+  const r = await regByEmail('onsite-ap@example.com');
+  assert.deepEqual([r.status, r.approval, r.pay_state], ['confirmed', 'pending', null]);
+  assert.equal(stripe.created.length, before);
+  assert.equal((await adminPost(`/admin/registrations/${r.id}/approve`, {})).status, 303);
+  const after = await regByEmail('onsite-ap@example.com');
+  assert.deepEqual([after.approval, after.pay_state], ['approved', null]);
+  assert.equal(stripe.captured.length, capturedBefore, 'カードの引き落としはしない');
+});
+
+test('現地払いのメールと特商法の表記', async () => {
+  const { buildMail } = await import('../src/mail.js');
+  const e = { id: 'x', title: '試打会', starts_at: '2099-01-17T16:00', ends_at: null, venue_name: 'アリーナ', fee_yen: 500, payment_method: 'onsite' };
+  for (const kind of ['confirmed', 'pending', 'approved', 'waitlisted', 'promoted']) {
+    const m = buildMail(kind, e, { name: 'A', status: 'confirmed' }, 'https://x/r/t');
+    assert.match(m.text, /参加費：500円（当日、会場でお支払いください）/, kind);
+    assert.doesNotMatch(m.text, /キャンセル規定|カード/, kind);
+    assert.match(m.html, /当日、会場でお支払いください/, kind);
+  }
+  const t = await (await req('/tokushoho')).text();
+  assert.match(t, /クレジットカード（Stripe）、または現地払い/);
+  assert.match(t, /現地払いのイベントは、開催当日に会場でお支払いいただきます/);
+});
+
+test('カード払い（既定）のイベントは、これまでどおり Stripe へ', async () => {
+  const id = await createEvent({ title: 'カード払いの会', payment_method: 'card' });
+  assert.equal((await DB.prepare('SELECT payment_method FROM events WHERE id = ?').bind(id).first()).payment_method, 'card');
+  const a = await apply(id, 'カード 太郎', 'card-default@example.com');
+  assert.match(a.headers.get('Location'), /^https:\/\/checkout\.stripe\.com\//);
+});

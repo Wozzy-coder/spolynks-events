@@ -24,7 +24,7 @@ export async function getEvent(db, id) {
   return db.prepare(`SELECT e.*, ${COUNTS} FROM events e WHERE e.id = ?`).bind(id).first();
 }
 
-export const EVENT_FIELDS = ['title', 'starts_at', 'ends_at', 'apply_deadline', 'venue_name', 'venue_address', 'venue_url', 'level', 'capacity', 'fee_yen', 'description', 'status', 'waitlist_enabled', 'visibility', 'approval_required'];
+export const EVENT_FIELDS = ['title', 'starts_at', 'ends_at', 'apply_deadline', 'venue_name', 'venue_address', 'venue_url', 'level', 'capacity', 'fee_yen', 'description', 'status', 'waitlist_enabled', 'visibility', 'approval_required', 'payment_method'];
 
 export async function createEvent(db, data) {
   const id = randomId(8);

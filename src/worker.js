@@ -79,6 +79,8 @@ function parseEventForm(f) {
     visibility: f.get('visibility') === 'private' ? 'private' : 'public',
     // 承認制：申込みを主催者が確認し、承認した人だけ参加確定にする
     approval_required: f.get('approval') === '1' ? 1 : 0,
+    // 支払い方法：card はカードで事前払い（Stripe）、onsite は当日、会場で払う（サイトでは決済しない）
+    payment_method: f.get('payment_method') === 'onsite' ? 'onsite' : 'card',
   };
   // 新しい作成画面：日付＋開始・終了の時刻、場所は1つの欄、キャンセル待ちはスイッチ
   if (f.has('date')) {
@@ -154,9 +156,12 @@ async function verifyTurnstile(env, f, request) {
  */
 async function saveEventForm(env, ctx, base, e, f, { forceFree = false } = {}) {
   const { data, error } = parseEventForm(f);
-  if (forceFree) data.fee_yen = 0;
+  if (forceFree) Object.assign(data, { fee_yen: 0, payment_method: 'card' });
   const img = await readImage(f);
-  const err = error || img.error;
+  // 申込みがあるあいだは支払い方法を変えない（カードで払った人と現地で払う人が混ざらないように）
+  const active = (e.confirmed_count || 0) + (e.waitlisted_count || 0) > 0;
+  const methodChanged = (e.payment_method || 'card') !== data.payment_method && (Number(e.fee_yen) > 0 || data.fee_yen > 0);
+  const err = error || img.error || (active && methodChanged ? PAY_METHOD_LOCKED : '');
   if (err) return { error: err, data: { ...e, ...data, id: e.id, image_version: e.image_version } };
   const { promoted } = await db.updateEvent(env.DB, e.id, data);
   if (img.bytes) await db.saveImage(env.DB, e.id, img.type, img.bytes);
@@ -184,7 +189,7 @@ async function registrationsCsv(env, e) {
   const payLabel = { unpaid: '支払い待ち', paid: '支払い済み', refunded: '返金あり' };
   const approvalLabel = { pending: '承認待ち', approved: '承認済み', declined: '見送り' };
   const state = (r) => (r.status === 'confirmed' && r.approval === 'pending' ? '承認待ち' : label[r.status]);
-  const payState = (r) => (!r.pay_state ? '' : r.pay_state === 'unpaid' && r.authorized_until ? '仮押さえ中' : payLabel[r.pay_state]);
+  const payState = (r) => (!r.pay_state ? (pay.isOnsite(e) && r.status !== 'cancelled' ? '現地払い' : '') : r.pay_state === 'unpaid' && r.authorized_until ? '仮押さえ中' : payLabel[r.pay_state]);
   const lines = [
     ['申込み順', '状態', '名前', 'メール', '電話', '経験', '連絡事項', '申込み日時(UTC)', '承認', '支払い', '支払額', '返金額'],
     ...regs.map((r) => [
@@ -409,7 +414,7 @@ async function sweepHolds(env, ctx, base, eventId = null) {
 }
 
 /** 画面に渡すイベントに「カード払いか」をつける */
-const withPay = (env, e) => (e ? { ...e, pay_online: pay.needsPayment(env, e) } : e);
+const withPay = (env, e) => (e ? { ...e, pay_online: pay.needsPayment(env, e), pay_onsite: pay.isOnsite(e) } : e);
 
 /**
  * イベントの削除。GET は確認ページだけ出す。確認ページの「削除する」（confirm=yes 付きの POST）のときだけ消す。
@@ -425,6 +430,8 @@ async function deleteWithConfirm(request, env, e, opts) {
   if (!(await db.deleteEvent(env.DB, e.id))) return { html: v.deleteConfirmPage(e, { ...opts, error: DELETE_BLOCKED }), status: 409 };
   return null;
 }
+
+const PAY_METHOD_LOCKED = '申込みがあるため、支払い方法は変えられません。変える場合は、申込みを取り消してからにしてください。';
 
 const DELETE_BLOCKED = '参加者（キャンセル待ちを含む）がいるイベントは削除できません。先に状態を「中止」にするか、参加者を取り消してください。';
 

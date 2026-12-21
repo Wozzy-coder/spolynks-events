@@ -1,5 +1,5 @@
 // 画面（サーバーで HTML を組み立てる。JS なしで動く）
-import { policyLines } from './stripe.js';
+import { policyLines, isOnsite } from './stripe.js';
 import { esc, fmtRange, fmtDateTime, yen, nowJst, SERVICE_NAME } from './util.js';
 
 /** UTC の ISO 時刻 → 日本時間 'YYYY-MM-DDTHH:MM' */
@@ -8,6 +8,8 @@ const nowJstOf = (iso) => nowJst(Date.parse(iso));
 /** 決済は準備中（あとで Stripe Connect をつなぐ） */
 export const PAY_NOTE = 'お支払い方法は準備中です。決まりしだいお知らせします。';
 export const PAY_ONLINE_NOTE = 'お申込みのあと、カードでお支払いいただきます。お支払いが済むと参加確定です。';
+/** 現地払いのイベント（サイトでは決済しない） */
+export const ONSITE_NOTE = '当日、会場でお支払いください';
 
 /** 参加費の下に出す一文。reg を渡すと、その人の支払いの状況 */
 export function payNote(e, reg = null) {
@@ -18,6 +20,7 @@ export function payNote(e, reg = null) {
     if (reg.status === 'waitlisted') return '繰り上がったら、カードでお支払いいただきます';
     return reg.approval === 'pending' ? 'カード情報の入力待ち' : 'お支払い待ち';
   }
+  if (isOnsite(e)) return ONSITE_NOTE;
   if (reg && !reg.pay_state && e.pay_online) return 'お支払いは不要です。';
   if (e.pay_online && e.approval_required) return APPROVAL_PAY_NOTE;
   return e.pay_online ? PAY_ONLINE_NOTE : PAY_NOTE;
@@ -311,7 +314,9 @@ ${
                 ? `次の画面でカード情報を入力してください。参加費（${esc(yen(e.fee_yen))}）を仮押さえし、主催者が承認したときに引き落とします。承認されなかった場合は請求されません。席は30分お取りします。`
                 : `次の画面でカード（${esc(yen(e.fee_yen))}）をお支払いください。席は30分お取りします。お支払いが済むと参加確定です。`
           }</p>`
-        : ''
+        : isOnsite(e)
+          ? `<p class="muted">参加費（${esc(yen(e.fee_yen))}）は、当日、会場でお支払いください。サイトでのお支払いはありません。</p>`
+          : ''
     }
 <button class="primary big" type="submit">${full ? 'キャンセル待ちで申し込む' : e.pay_online ? (e.approval_required ? 'カード情報の入力へ進む' : 'お支払いへ進む') : 'この内容で申し込む'}</button>
 </form>`;
@@ -397,7 +402,9 @@ ${
       ? '<dt>料金</dt><dd>カードの仮押さえを取り消します。請求はありません</dd>'
       : reg.pay_state === 'unpaid'
         ? '<dt>料金</dt><dd>お支払い前のため、かかりません</dd>'
-        : ''
+        : isOnsite(e)
+          ? '<dt>料金</dt><dd>現地払いのため、キャンセル料はかかりません</dd>'
+          : ''
 }
 ${reg.pay_state ? policyHtml({ ...e, pay_online: true }) : ''}
 </dl>`;
@@ -437,12 +444,12 @@ export function tokushohoPage({ contact = '' } = {}) {
     ['メールアドレス', contact ? `<a href="mailto:${esc(contact)}">${esc(contact)}</a>` : '準備中', true],
     ['販売価格', '各イベントのページに表示する参加費（税込）'],
     ['参加費以外に必要な料金', '会場までの交通費、インターネットの通信料などは、お客様のご負担となります'],
-    ['お支払い方法', 'クレジットカード（Stripe）'],
-    ['お支払いの時期', 'お申込みのとき（キャンセル待ちの場合は、繰り上がったとき）。承認制のイベントは、お申込みのときにカードで参加費を仮押さえし、主催者が承認したときに引き落とします。承認されなかった場合は請求しません'],
+    ['お支払い方法', 'クレジットカード（Stripe）、または現地払い（イベントのページに「当日、会場でお支払いください」と記載のあるイベント）'],
+    ['お支払いの時期', 'カード払いのイベントは、お申込みのとき（キャンセル待ちの場合は、繰り上がったとき）。承認制のイベントは、お申込みのときにカードで参加費を仮押さえし、主催者が承認したときに引き落とします。承認されなかった場合は請求しません。現地払いのイベントは、開催当日に会場でお支払いいただきます'],
     ['サービスの提供時期', '各イベントのページに記載の日時'],
     [
       'お申込みの有効期限',
-      'お申込みから35分以内（キャンセル待ちから繰り上がった場合は12時間以内）にお支払い（承認制のイベントはカード情報の入力）がない場合、お申込みは取り消されます。承認制のイベントで、期限（カードの仮押さえの期限、または開始時刻）までに主催者が承認しなかった場合も、お申込みは取り消され、請求はありません',
+      'カード払いのイベントで、お申込みから35分以内（キャンセル待ちから繰り上がった場合は12時間以内）にお支払い（承認制のイベントはカード情報の入力）がない場合、お申込みは取り消されます。承認制のイベントで、期限（カードの仮押さえの期限、または開始時刻）までに主催者が承認しなかった場合も、お申込みは取り消され、請求はありません',
     ],
     [
       'キャンセル・返金',
@@ -452,7 +459,7 @@ export function tokushohoPage({ contact = '' } = {}) {
 <li>開催日の当日のキャンセル・連絡なしの欠席：返金なし</li>
 <li>お客様のご都合による返金は、お支払い額から決済手数料（3.6%）を差し引いた額をもとに計算します</li>
 <li>主催者の都合でイベントを中止した場合：全額返金</li>
-</ul>キャンセルは、お申込みの確認メールの「キャンセルする」からできます。返金はお支払いに使ったカードに行います。カード会社によって、反映まで数日かかることがあります。`,
+</ul>上記はカード払いのイベントの規定です。現地払いのイベントは、お申込みの時点では料金がかからないため、キャンセル料はかかりません。キャンセルは、お申込みの確認メールの「キャンセルする」からできます。返金はお支払いに使ったカードに行います。カード会社によって、反映まで数日かかることがあります。`,
       true,
     ],
   ];
@@ -530,6 +537,7 @@ const ICON = {
   photo: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="3"/><circle cx="9" cy="10.5" r="1.8"/><path d="M21 16l-5-5-8 8"/></svg>',
   check: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M8.5 12.2l2.4 2.4 4.8-5"/></svg>',
   stop: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5h14v14H5z"/><path d="M9 12h6"/></svg>',
+  card: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5.5" width="18" height="13" rx="2.5"/><path d="M3 10h18M7 15h4"/></svg>',
   globe: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.5 2.6 3.5 5.4 3.5 8.5s-1 5.9-3.5 8.5c-2.5-2.6-3.5-5.4-3.5-8.5s1-5.9 3.5-8.5z"/></svg>',
 };
 
@@ -713,7 +721,13 @@ export function adminEventForm(e, { error = '', mapsKey = '', host = null } = {}
 ${
   host
     ? `<div class="fee-lock" data-fee-lock><label class="opt">${ICON.yen}<span class="k">参加費<small>Stripe アカウントをつなぐと有料にできます</small></span><input name="fee_yen" type="number" value="0" readonly aria-describedby="stripe-note" data-fee-input><span class="u">円</span></label>${STRIPE_PANEL}</div>`
-    : `<label class="opt">${ICON.yen}<span class="k">参加費</span><input name="fee_yen" type="number" min="0" max="1000000" step="100" inputmode="numeric" placeholder="0" value="${v('fee_yen', 3000)}"><span class="u">円</span></label>`
+    : `<label class="opt">${ICON.yen}<span class="k">参加費</span><input name="fee_yen" type="number" min="0" max="1000000" step="100" inputmode="numeric" placeholder="0" value="${v('fee_yen', 3000)}"><span class="u">円</span></label>
+<label class="opt">${ICON.card}<span class="k">支払い方法<small>現地払いは当日、会場で受け取ります（サイトでは決済しません）</small></span><select name="payment_method" aria-label="支払い方法">${[
+        ['card', 'カード（事前）'],
+        ['onsite', '現地払い'],
+      ]
+        .map(([k, l]) => `<option value="${k}"${(e?.payment_method || 'card') === k ? ' selected' : ''}>${l}</option>`)
+        .join('')}</select></label>`
 }
 <label class="opt">${ICON.users}<span class="k">定員</span><input name="capacity" type="number" min="1" max="500" required inputmode="numeric" value="${v('capacity', 12)}"><span class="u">名</span></label>
 <label class="opt">${ICON.check}<span class="k">承認制<small>承認した人だけ参加確定${host ? '' : '（有料は承認したときに引き落とし）'}</small></span><span class="sw"><input type="checkbox" name="approval" value="1"${e?.approval_required ? ' checked' : ''}><span></span></span></label>
@@ -788,7 +802,8 @@ export function adminEventPage(e, regs, { origin, flash = '', host = null, now =
     `${flash ? `<div class="notice ok">${esc(flash)}</div>` : ''}${e.image_version ? `<div class="hero"><img class="cover" src="${esc(imageUrl(e))}" alt=""><div><div>${seatsBadge(e)}</div><h1>${esc(e.title)}</h1></div></div>` : `<div>${seatsBadge(e)}</div><h1>${esc(e.title)}</h1>`}
 <dl class="info"><dt>日時</dt><dd>${esc(fmtRange(e.starts_at, e.ends_at))}</dd><dt>場所</dt><dd>${esc(e.venue_name)}</dd>
 <dt>申込み</dt><dd>確定 ${e.confirmed_count - pendingN}/${e.capacity}名${pendingN ? `・<b>承認待ち ${pendingN}名</b>` : ''}・キャンセル待ち ${e.waitlisted_count}名</dd>
-<dt>参加方法</dt><dd>${e.approval_required ? '承認制<br><span class="muted">申込みを確認して「承認」か「見送る」を選んでください。有料なら承認したときに引き落とし、見送ると請求されません</span>' : '申し込んだら参加確定'}</dd>
+<dt>参加方法</dt><dd>${e.approval_required ? `承認制<br><span class="muted">申込みを確認して「承認」か「見送る」を選んでください。${isOnsite(e) ? '' : '有料なら承認したときに引き落とし、見送ると請求されません'}</span>` : '申し込んだら参加確定'}</dd>
+<dt>参加費</dt><dd>${Number(e.fee_yen) > 0 ? `${esc(yen(e.fee_yen))}<br><span class="muted">${isOnsite(e) ? '現地払い（当日、会場で受け取り）' : e.created_by === 'host' ? '' : 'カード（事前）'}</span>` : '無料'}</dd>
 <dt>公開範囲</dt><dd>${e.visibility === 'private' ? '限定公開<br><span class="muted">下の URL を知っている人だけが開けます（一覧には出ません）</span>' : `公開<br><span class="muted">${esc(VIS_NOTE.public)}</span>`}</dd>
 <dt>${e.visibility === 'private' ? '共有用URL' : '公開URL'}</dt><dd><a href="/e/${esc(e.id)}" target="_blank">${esc(publicUrl)}</a>${
        e.status === 'draft'
