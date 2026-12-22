@@ -1,6 +1,9 @@
 // 「予約する」の画面の小さな動き：住所を押したら地図アプリを選ぶシートを出す。施設の追加で Google から施設名・住所・最寄駅を入れる。
 // JS がなくても使える（住所は Googleマップを開くリンク、施設は手で入れる）。
 
+/** 近くを探すときの距離（km） */
+export const NEAR_KM = 10;
+
 /** 中身から作る短い印。/reserve.js?v=この印 で読み込むので、中身が変われば古いものは使われない */
 const hash = (s) => {
   let h = 0x811c9dc5;
@@ -94,30 +97,79 @@ export const RESERVE_JS = `(() => {
     d.querySelectorAll('a').forEach((l) => l.addEventListener('click', () => setTimeout(() => d.close(), 0)));
   });
 
-  // ---- 一覧：駅名・地名で近く（10km）を探す。現在地からも ----
+  // ---- 一覧：1つの欄で探す。登録した施設名の候補と、Google の駅名・地名の候補を出す。
+  //      施設を選んだらその施設、駅名・地名を選んだら近く（10km）。現在地からも ----
   const rf = document.getElementById('rv-form');
   if (rf) {
-    const where = rf.querySelector('[data-where]'), wl = rf.querySelector('[data-where-list]');
+    const box = rf.querySelector('[data-where]'), wl = rf.querySelector('[data-where-list]');
     const lat = rf.querySelector('[data-lat]'), lng = rf.querySelector('[data-lng]');
-    const go = (la, ln, label) => { lat.value = la.toFixed(5); lng.value = ln.toFixed(5); if (label) where.value = label; rf.submit(); };
-    where.addEventListener('input', () => { lat.value = ''; lng.value = ''; });
-    const key = where.dataset.mapsKey;
-    let ac = null;
-    if (key) {
-      ac = autocomplete(where, wl, key, {
-        onChoose: async (p) => {
-          const label = (p.mainText || p.text).toString();
-          where.value = label;
-          try { const place = p.toPlace(); await place.fetchFields({ fields: ['location'] }); if (place.location) return go(latOf(place.location), lngOf(place.location), label); } catch (e) {}
-          rf.submit();
-        },
+    const key = box.dataset.mapsKey, names = JSON.parse(box.dataset.names || '[]');
+    const norm = (x) => String(x || '').normalize('NFKC').toLowerCase();
+    const mine = (v) => { const w = norm(v).split(/\\s+/).filter(Boolean); return names.filter((n) => w.every((x) => norm(n).includes(x))); };
+    const go = (la, ln, label) => { lat.value = la.toFixed(5); lng.value = ln.toFixed(5); if (label) box.value = label; rf.submit(); };
+    const asText = (label) => { if (label != null) box.value = label; lat.value = ''; lng.value = ''; rf.submit(); };
+    let items = [], active = -1, seq = 0, token = null, st;
+    const close = () => { wl.hidden = true; wl.textContent = ''; items = []; active = -1; box.setAttribute('aria-expanded', 'false'); };
+    const mark = () => [...wl.querySelectorAll('button')].forEach((b, i) => b.setAttribute('aria-selected', String(i === active)));
+    const pick = async (it) => {
+      close();
+      if (it.name) return asText(it.name);
+      const label = (it.p.mainText || it.p.text).toString();
+      box.value = label;
+      try { const place = it.p.toPlace(); await place.fetchFields({ fields: ['location'] }); if (place.location) return go(latOf(place.location), lngOf(place.location), label); } catch (e) {}
+      asText();
+    };
+    const render = () => {
+      wl.textContent = '';
+      items.forEach((it, i) => {
+        const b = document.createElement('button');
+        b.type = 'button'; b.setAttribute('role', 'option');
+        if (it.name) b.className = 'mine';
+        const m = document.createElement('b'); m.textContent = it.name || (it.p.mainText || it.p.text).toString();
+        const sm = document.createElement('small'); sm.textContent = it.name ? '登録済みの施設' : (it.p.secondaryText ? it.p.secondaryText.toString() + '　から近く${NEAR_KM}km' : '近く${NEAR_KM}km');
+        b.append(m, sm);
+        b.addEventListener('mousedown', (ev) => ev.preventDefault());
+        b.addEventListener('click', () => pick(items[i]));
+        wl.appendChild(b);
       });
-    }
-    // 候補を選ばずに Enter・検索：場所の文字があれば Google で位置を探してから（だめなら文字で探す）
+      if (items.some((it) => it.p)) { const by = document.createElement('div'); by.className = 'by'; by.textContent = 'Powered by Google'; wl.appendChild(by); }
+      wl.hidden = !items.length; box.setAttribute('aria-expanded', String(items.length > 0)); active = -1;
+    };
+    box.addEventListener('input', () => {
+      lat.value = ''; lng.value = '';
+      clearTimeout(st);
+      const v = box.value.trim();
+      if (!v) { close(); return; }
+      const local = mine(v).slice(0, 3).map((name) => ({ name }));
+      items = local; render();
+      if (!key || v.length < 2) return;
+      st = setTimeout(async () => {
+        const my = ++seq;
+        try {
+          const { AutocompleteSuggestion, AutocompleteSessionToken } = await load(key);
+          token = token || new AutocompleteSessionToken();
+          const { suggestions } = await AutocompleteSuggestion.fetchAutocompleteSuggestions({ input: v, sessionToken: token, language: 'ja', region: 'jp', includedRegionCodes: ['jp'] });
+          if (my !== seq) return;
+          items = local.concat(suggestions.map((x) => x.placePrediction).filter(Boolean).slice(0, 5 - local.length).map((p) => ({ p })));
+          render();
+        } catch (e) {}
+      }, 250);
+    });
+    box.addEventListener('keydown', (ev) => {
+      if (wl.hidden) return;
+      if (ev.key === 'ArrowDown') { ev.preventDefault(); active = Math.min(active + 1, items.length - 1); mark(); }
+      else if (ev.key === 'ArrowUp') { ev.preventDefault(); active = Math.max(active - 1, 0); mark(); }
+      else if (ev.key === 'Enter' && active >= 0) { ev.preventDefault(); pick(items[active]); }
+      else if (ev.key === 'Escape') close();
+    });
+    box.addEventListener('blur', () => setTimeout(close, 150));
+    // 候補を選ばずに検索：登録した施設に当たる文字ならそのまま。当たらなければ Google で場所を探して近く（10km）
     rf.addEventListener('submit', async (ev) => {
-      if (!key || !where.value.trim() || lat.value) return;
+      const v = box.value.trim();
+      if (!key || !v || lat.value || mine(v).length) return;
       ev.preventDefault();
-      try { const p = await findPlace(key, where.value.trim()); if (p) return go(latOf(p.location), lngOf(p.location)); } catch (e) {}
+      close();
+      try { const p = await findPlace(key, v); if (p) return go(latOf(p.location), lngOf(p.location)); } catch (e) {}
       rf.submit();
     });
     const here = rf.querySelector('[data-here]');

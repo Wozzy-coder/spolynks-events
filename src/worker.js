@@ -916,11 +916,11 @@ async function route(request, env, ctx) {
     if (path === '/admin/reserve' && method === 'GET') {
       const sp = url.searchParams;
       const place = ['indoor', 'outdoor'].includes(sp.get('place')) ? sp.get('place') : '';
-      const where = oneLine(sp.get('where') || '', 60);
+      const q = oneLine(sp.get('q') || '', 60);
       const lat = Number(sp.get('lat')), lng = Number(sp.get('lng'));
-      const at = where && sp.get('lat') && sp.get('lng') && validLatLng(lat, lng) ? { lat, lng } : null;
+      const at = q && sp.get('lat') && sp.get('lng') && validLatLng(lat, lng) ? { lat, lng } : null;
       return html(
-        rv.reserveListPage(await db.listFacilities(env.DB), { q: oneLine(sp.get('q') || '', 60), where, at, sport: oneLine(sp.get('sport') || '', 30), place, racket: sp.get('racket') === '1', mapsKey: env.GOOGLE_MAPS_API_KEY || '' }),
+        rv.reserveListPage(await db.listFacilities(env.DB), { q, at, sport: oneLine(sp.get('sport') || '', 30), place, racket: sp.get('racket') === '1', mapsKey: env.GOOGLE_MAPS_API_KEY || '' }),
         200,
         H,
       );

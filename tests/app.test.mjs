@@ -930,7 +930,7 @@ test('予約する：Google の候補（施設名・住所・最寄駅・場所�
     for (const k of ['name', 'address', 'station']) assert.match(h, new RegExp(`name="${k}"[^>]* data-ac="${k}"`));
     await m2.dispatchFetch(BASE + '/admin/facilities', { method: 'POST', body: facilityForm(FACILITY), headers: { Cookie: c, 'Content-Type': 'application/x-www-form-urlencoded' }, redirect: 'manual' });
     const list = await (await m2.dispatchFetch(BASE + '/admin/reserve', { headers: { Cookie: c } })).text();
-    assert.match(list, /data-where data-maps-key="test-key"/);
+    assert.match(list, /data-where data-names="[^"]*" data-maps-key="test-key"/);
     const adm = await (await m2.dispatchFetch(BASE + '/admin/facilities', { headers: { Cookie: c } })).text();
     assert.match(adm, /位置が未設定の施設が1件あります/);
     assert.match(adm, /data-geo-run>Google から位置をまとめて設定/);
@@ -947,17 +947,21 @@ test('予約する：駅名・地名の位置から 10km 以内を近い順に�
   await postFacility('/admin/facilities', { ...FACILITY, name: '位置なしコート' });
   const page = async (qs) => (await req(`/admin/reserve${qs}`, { headers: { Cookie: cookie } })).text();
   const names = (h) => [...h.matchAll(/<h2 class="rv-name">([^<]+)<\/h2>/g)].map((m) => m[1]);
-  let h = await page(`?where=${encodeURIComponent('東京駅')}&lat=35.6812&lng=139.7671`);
+  let h = await page(`?q=${encodeURIComponent('東京駅')}&lat=35.6812&lng=139.7671`);
   assert.deepEqual(names(h), ['銀座コート', '豊洲コート']);
   assert.match(h, /<b>「東京駅」<\/b>から10km 以内・近い順　2件/);
   assert.match(h, /位置が未設定の施設（1件）は出ていません/);
   assert.match(h, /<span class="badge dist">約1\.1km<\/span>/);
   // 絞り込みのボタンも場所を引き継ぐ
-  assert.match(h, /href="\/admin\/reserve\?where=%E6%9D%B1%E4%BA%AC%E9%A7%85&amp;lat=35\.68120&amp;lng=139\.76710&amp;place=indoor"/);
-  // 位置がわからない（JS がない・Google がない）ときは文字で探す
+  assert.match(h, /href="\/admin\/reserve\?q=%E6%9D%B1%E4%BA%AC%E9%A7%85&amp;lat=35\.68120&amp;lng=139\.76710&amp;place=indoor"/);
+  // 位置がない（施設名を選んだ・JS がない・Google がない）ときは文字で、施設名・駅・住所を探す
   await DB.prepare("UPDATE facilities SET station = '豊洲駅 徒歩約5分' WHERE name = '豊洲コート'").run();
-  h = await page(`?where=${encodeURIComponent('豊洲')}`);
+  h = await page(`?q=${encodeURIComponent('豊洲')}`);
   assert.deepEqual(names(h), ['豊洲コート']);
+  h = await page(`?q=${encodeURIComponent('銀座コート')}`);
+  assert.deepEqual(names(h), ['銀座コート']);
+  // 検索の欄は1つだけ（施設名・駅名・地名）
+  assert.equal([...h.matchAll(/<input type="search"/g)].length, 1);
   // 位置は保存のたびに受け取る。おかしな値は入れない
   const id = (await DB.prepare("SELECT id FROM facilities WHERE name = '横浜コート'").first()).id;
   await postFacility(`/admin/facilities/${id}`, { ...FACILITY, name: '横浜コート', lat: '999', lng: '139' });

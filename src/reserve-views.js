@@ -1,7 +1,7 @@
 // 「予約する」：コートを予約できる施設の一覧（主催者の画面）。予約そのものは各施設のページで行う
 import { layout, mapLinks, FORM_CSS } from './views.js';
 import { esc } from './util.js';
-import { RESERVE_VERSION } from './reserve-script.js';
+import { RESERVE_VERSION, NEAR_KM } from './reserve-script.js';
 
 export const SPORTS = ['ピックルボール', 'テニス', 'パデル', 'バドミントン', '卓球'];
 export const PLACES = { indoor: '屋内', outdoor: '屋外', both: '屋内・屋外' };
@@ -51,9 +51,13 @@ const CSS = `
 .rv-note{font-size:12px;color:var(--gray);margin:16px 2px 0}
 .rv-where{position:relative}
 .rv-where .loc-list{position:absolute;left:0;right:0;top:calc(100% + 4px);z-index:5;background:#fff;border:1px solid var(--line);border-radius:12px;overflow:hidden;box-shadow:0 8px 24px rgba(9,39,66,.12)}
-.rv-where .loc-list button{padding-left:16px}
-.rv-boxes{display:grid;gap:8px}
-@media (min-width:640px){.rv-boxes{grid-template-columns:1fr 1fr}}
+.rv-where .loc-list button{display:block;width:100%;text-align:left;background:#fff;color:var(--navy);border:0;border-radius:0;padding:10px 16px;font-size:14px;font-weight:400;box-shadow:none;transform:none}
+.rv-where .loc-list button+button{border-top:1px solid #eef2f6}
+.rv-where .loc-list button:hover,.rv-where .loc-list button[aria-selected=true]{background:#f2f5f8}
+.rv-where .loc-list b{display:block;font-weight:700}
+.rv-where .loc-list small{display:block;color:var(--gray);font-size:12px}
+.rv-where .loc-list .by{padding:6px 16px;text-align:right;font-size:11px;color:var(--gray)}
+.rv-where .loc-list .mine small{color:#1a7f37}
 .rv-here{flex:none;font-size:12px;font-weight:700;color:#1a5fb4;background:none;border:0;padding:6px 0 6px 8px;white-space:nowrap}
 .rv-near{color:var(--gray);font-size:13px;margin:4px 2px 8px}
 .rv-near b{color:var(--navy)}
@@ -110,7 +114,7 @@ const CSS = `
 const head = () => `<style>${CSS}</style><script src="/reserve.js?v=${RESERVE_VERSION}" defer></script>`;
 const norm = (s) => String(s ?? '').normalize('NFKC').toLowerCase();
 
-export const NEAR_KM = 10;
+export { NEAR_KM };
 
 /** 2点の距離（km） */
 export function distanceKm(a, b) {
@@ -123,16 +127,15 @@ const hasPos = (f) => Number.isFinite(f.lat) && Number.isFinite(f.lng);
 
 /** 一覧の絞り込み（施設名・駅・住所の文字、スポーツ、屋内・屋外、ラケット貸し出しあり）。
     場所（緯度・経度）があれば 10km 以内だけを近い順に並べ、distance（km）を付ける。
-    場所の文字だけ（位置がわからない）なら、駅・住所・施設名の文字で探す */
-export function filterFacilities(list, { q = '', where = '', at = null, sport = '', place = '', racket = false } = {}) {
-  const words = norm(q).split(/\s+/).filter(Boolean);
-  const whereWords = at ? [] : norm(where).split(/\s+/).filter(Boolean);
+    位置がなければ、q の文字で施設名・駅・住所を探す */
+export function filterFacilities(list, { q = '', at = null, sport = '', place = '', racket = false } = {}) {
+  const words = at ? [] : norm(q).split(/\s+/).filter(Boolean);
   const out = list.filter((f) => {
     if (sport && !f.sports.includes(sport)) return false;
     if (place && !(f.place === place || f.place === 'both')) return false;
     if (racket && !['free', 'paid'].includes(f.rental)) return false;
     const hay = norm(`${f.name} ${f.station} ${f.address}`);
-    return words.every((w) => hay.includes(w)) && whereWords.every((w) => hay.includes(w));
+    return words.every((w) => hay.includes(w));
   });
   if (!at) return out;
   return out
@@ -181,15 +184,14 @@ function sheet(f) {
   return `<dialog id="map-${esc(f.id)}" class="sheet" aria-label="地図アプリで開く"><div class="sheet-g"><p class="sheet-h">${esc(f.name)}<small>${esc(f.address)}</small></p><a class="sheet-b" href="${esc(l.google)}" target="_blank" rel="noopener">Googleマップで開く</a><a class="sheet-b" href="${esc(l.apple)}" target="_blank" rel="noopener">Appleマップで開く</a></div><form method="dialog"><button class="sheet-c" type="submit">キャンセル</button></form></dialog>`;
 }
 
-export function reserveListPage(all, { q = '', where = '', at = null, sport = '', place = '', racket = false, mapsKey = '' } = {}) {
-  const state = { q, where, at, sport, place, racket };
+export function reserveListPage(all, { q = '', at = null, sport = '', place = '', racket = false, mapsKey = '' } = {}) {
+  const state = { q, at, sport, place, racket };
   const shown = filterFacilities(all, state);
   const href = (change) => {
     const s = { ...state, ...change };
     const p = new URLSearchParams();
     if (s.q) p.set('q', s.q);
-    if (s.where) p.set('where', s.where);
-    if (s.where && s.at) { p.set('lat', s.at.lat.toFixed(5)); p.set('lng', s.at.lng.toFixed(5)); }
+    if (s.q && s.at) { p.set('lat', s.at.lat.toFixed(5)); p.set('lng', s.at.lng.toFixed(5)); }
     if (s.sport) p.set('sport', s.sport);
     if (s.place) p.set('place', s.place);
     if (s.racket) p.set('racket', '1');
@@ -209,20 +211,16 @@ export function reserveListPage(all, { q = '', where = '', at = null, sport = ''
     .filter(Boolean)
     .map(([k, v]) => `<input type="hidden" name="${k}" value="${esc(v)}">`)
     .join('');
-  const filtered = q || where || sport || place || racket;
+  const filtered = q || sport || place || racket;
   const noPos = at ? all.filter((f) => !hasPos(f)).length : 0;
-  const count = at && where
-    ? `<p class="rv-near"><b>「${esc(where)}」</b>から${NEAR_KM}km 以内・近い順　${shown.length}件${noPos ? `<br><small>位置が未設定の施設（${noPos}件）は出ていません。</small>` : ''}</p>`
+  const count = at && q
+    ? `<p class="rv-near"><b>「${esc(q)}」</b>から${NEAR_KM}km 以内・近い順　${shown.length}件${noPos ? `<br><small>位置が未設定の施設（${noPos}件）は出ていません。</small>` : ''}</p>`
     : `<p class="rv-count">${shown.length}件${filtered && shown.length !== all.length ? `（全${all.length}件）` : ''}</p>`;
   const body = !all.length
     ? '<p class="muted">まだ施設がありません。</p><p><a class="btn primary" href="/admin/facilities/new">＋ 施設を追加</a></p>'
     : `<form class="rv-filter" method="get" action="/admin/reserve" role="search" id="rv-form">
-<div class="rv-boxes">
-<label class="rv-search">${ICON.search}<input type="search" name="q" value="${esc(q)}" placeholder="施設名・キーワード" aria-label="施設名・キーワード" enterkeyhint="search" list="rv-names" autocomplete="off"></label>
-<div class="rv-where"><label class="rv-search">${ICON.pin}<input type="search" name="where" value="${esc(where)}" placeholder="駅名・地名（近く${NEAR_KM}km）" aria-label="駅名・地名" enterkeyhint="search" autocomplete="off" data-where${mapsKey ? ` data-maps-key="${esc(mapsKey)}"` : ''} role="combobox" aria-expanded="false" aria-controls="rv-where-list"><button type="button" class="rv-here" data-here>現在地</button></label><div class="loc-list" id="rv-where-list" role="listbox" hidden data-where-list></div></div>
-</div>
+<div class="rv-where"><label class="rv-search">${ICON.search}<input type="search" name="q" value="${esc(q)}" placeholder="施設名・駅名・地名で探す" aria-label="施設名・駅名・地名で探す" enterkeyhint="search" autocomplete="off" data-where data-names="${esc(JSON.stringify(all.map((f) => f.name)))}"${mapsKey ? ` data-maps-key="${esc(mapsKey)}"` : ''} role="combobox" aria-expanded="false" aria-controls="rv-where-list"><button type="button" class="rv-here" data-here>現在地</button></label><div class="loc-list" id="rv-where-list" role="listbox" hidden data-where-list></div></div>
 <input type="hidden" name="lat" value="${at ? at.lat.toFixed(5) : ''}" data-lat><input type="hidden" name="lng" value="${at ? at.lng.toFixed(5) : ''}" data-lng>${hidden}
-<datalist id="rv-names">${all.map((f) => `<option value="${esc(f.name)}">`).join('')}</datalist>
 <nav class="rv-chips" aria-label="絞り込み">${chips}</nav>
 </form>
 ${count}
