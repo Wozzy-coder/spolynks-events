@@ -3,6 +3,7 @@
 import * as db from './db.js';
 import * as pay from './stripe.js';
 import * as v from './views.js';
+import * as rv from './reserve-views.js';
 import { sendMail } from './mail.js';
 import { serveStatic } from './static.js';
 import { EMAIL_RE, normEmail, clean, oneLine, nowJst, isLocalDateTime, safeEqual, hmac, getCookie, csvCell } from './util.js';
@@ -437,6 +438,31 @@ const withPay = (env, e) => (e ? { ...e, pay_online: pay.needsPayment(env, e), p
  * 参加者（キャンセル待ちを含む）がいるあいだは消さない。申込みの記録が消え、連絡もできなくなるため。
  * 消したら null、そうでなければ出すページ { html, status } を返す。
  */
+/** 施設の追加・編集フォーム。足りない必須の欄はまとめて知らせる */
+export function parseFacilityForm(f) {
+  const s = (k, max) => oneLine(f.get(k) ?? '', max);
+  const preset = f.getAll('sports').map(String).filter((x) => rv.SPORTS.includes(x));
+  const other = s('sport_other', 60).split(/[、,，・/／\s]+/).map((x) => x.trim()).filter(Boolean);
+  const rental = ['none', 'free', 'paid'].includes(f.get('rental')) ? f.get('rental') : null;
+  const data = {
+    name: s('name', 120),
+    url: s('url', 500),
+    sports: [...new Set([...preset, ...other])].slice(0, 10),
+    place: ['indoor', 'outdoor', 'both'].includes(f.get('place')) ? f.get('place') : null,
+    address: s('address', 200),
+    station: s('station', 100),
+    price: s('price', 100),
+    rental,
+    rental_fee: rental === 'paid' ? s('rental_fee', 50) : '',
+  };
+  const missing = [!data.name && '施設名', !data.url && '予約ページの URL', !data.sports.length && '対象スポーツ'].filter(Boolean);
+  if (missing.length) return { data, error: `次の欄を入れてください：${missing.join('・')}` };
+  let ok = false;
+  try { ok = /^https?:$/.test(new URL(data.url).protocol) && /^https?:\/\/\S+$/.test(data.url); } catch {}
+  if (!ok) return { data, error: '予約ページの URL は https:// から始まる形で入れてください。' };
+  return { data, error: '' };
+}
+
 async function deleteWithConfirm(request, env, e, opts) {
   const active = (e.confirmed_count || 0) + (e.waitlisted_count || 0) > 0;
   if (request.method === 'GET') return { html: v.deleteConfirmPage(e, { ...opts, error: active ? DELETE_BLOCKED : '' }), status: 200 };
@@ -879,6 +905,43 @@ async function route(request, env, ctx) {
     if ((m = path.match(/^\/admin\/events\/([a-z0-9]{4,20})\/registrations\.csv$/)) && method === 'GET') {
       const e = await db.getEvent(env.DB, m[1]);
       return e ? registrationsCsv(env, e) : notFound();
+    }
+    // 「予約する」：コートを予約できる施設の一覧（予約は各施設のページで行う）
+    if (path === '/admin/reserve' && method === 'GET') {
+      const sp = url.searchParams;
+      const place = ['indoor', 'outdoor'].includes(sp.get('place')) ? sp.get('place') : '';
+      return html(rv.reserveListPage(await db.listFacilities(env.DB), { q: oneLine(sp.get('q') || '', 60), sport: oneLine(sp.get('sport') || '', 30), place, racket: sp.get('racket') === '1' }), 200, H);
+    }
+    if (path === '/admin/facilities' && method === 'GET') {
+      const flash = { created: '施設を追加しました。', saved: '施設を保存しました。', deleted: '施設を削除しました。' }[url.searchParams.get('flash')] || '';
+      return html(rv.facilityAdminListPage(await db.listFacilities(env.DB), { flash }), 200, H);
+    }
+    if (path === '/admin/facilities/new' && method === 'GET') return html(rv.facilityForm(null, { mapsKey: env.GOOGLE_MAPS_API_KEY || '' }), 200, H);
+    if (path === '/admin/facilities' && method === 'POST') {
+      const { data, error } = parseFacilityForm(await request.formData());
+      if (error) return html(rv.facilityForm(data, { error, mapsKey: env.GOOGLE_MAPS_API_KEY || '' }), 400, H);
+      await db.createFacility(env.DB, data);
+      return redirect('/admin/facilities?flash=created');
+    }
+    if ((m = path.match(/^\/admin\/facilities\/([a-z0-9]{4,20})$/))) {
+      const fa = await db.getFacility(env.DB, m[1]);
+      if (!fa) return notFound();
+      if (method === 'GET') return html(rv.facilityForm(fa, { mapsKey: env.GOOGLE_MAPS_API_KEY || '' }), 200, H);
+      if (method === 'POST') {
+        const { data, error } = parseFacilityForm(await request.formData());
+        if (error) return html(rv.facilityForm({ ...data, id: fa.id }, { error, mapsKey: env.GOOGLE_MAPS_API_KEY || '' }), 400, H);
+        await db.updateFacility(env.DB, fa.id, data);
+        return redirect('/admin/facilities?flash=saved');
+      }
+    }
+    if ((m = path.match(/^\/admin\/facilities\/([a-z0-9]{4,20})\/delete$/))) {
+      const fa = await db.getFacility(env.DB, m[1]);
+      if (!fa) return notFound();
+      if (method === 'POST' && (await request.formData()).get('confirm') === 'yes') {
+        await db.deleteFacility(env.DB, fa.id);
+        return redirect('/admin/facilities?flash=deleted');
+      }
+      return html(rv.facilityDeletePage(fa), 200, H);
     }
     if ((m = path.match(/^\/admin\/registrations\/([a-z0-9]{8,20})\/(cancel|approve|decline)$/)) && method === 'POST') {
       const reg = await env.DB.prepare('SELECT * FROM registrations WHERE id = ?').bind(m[1]).first();

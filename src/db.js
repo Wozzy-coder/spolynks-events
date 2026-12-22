@@ -315,3 +315,43 @@ export async function deleteImage(db, eventId) {
 export async function getImage(db, eventId) {
   return db.prepare('SELECT content_type, data, version FROM event_images WHERE event_id = ?').bind(eventId).first();
 }
+
+// ---- 予約できる施設 ----
+export const FACILITY_FIELDS = ['name', 'url', 'sports', 'place', 'address', 'station', 'price', 'rental', 'rental_fee'];
+
+const parseFacility = (f) => {
+  if (!f) return f;
+  let sports = [];
+  try { sports = JSON.parse(f.sports || '[]'); } catch {}
+  return { ...f, sports: Array.isArray(sports) ? sports : [] };
+};
+const facilityRow = (data) => FACILITY_FIELDS.map((c) => (c === 'sports' ? JSON.stringify(data.sports || []) : data[c] ?? null));
+
+export async function listFacilities(db) {
+  const { results } = await db.prepare('SELECT * FROM facilities ORDER BY name COLLATE NOCASE, id').all();
+  return results.map(parseFacility);
+}
+
+export async function getFacility(db, id) {
+  return parseFacility(await db.prepare('SELECT * FROM facilities WHERE id = ?').bind(id).first());
+}
+
+export async function createFacility(db, data) {
+  const id = randomId(8);
+  await db
+    .prepare(`INSERT INTO facilities (id, ${FACILITY_FIELDS.join(', ')}) VALUES (?, ${FACILITY_FIELDS.map(() => '?').join(', ')})`)
+    .bind(id, ...facilityRow(data))
+    .run();
+  return id;
+}
+
+export async function updateFacility(db, id, data) {
+  await db
+    .prepare(`UPDATE facilities SET ${FACILITY_FIELDS.map((c) => `${c} = ?`).join(', ')}, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?`)
+    .bind(...facilityRow(data), id)
+    .run();
+}
+
+export async function deleteFacility(db, id) {
+  await db.prepare('DELETE FROM facilities WHERE id = ?').bind(id).run();
+}

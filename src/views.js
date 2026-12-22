@@ -246,7 +246,7 @@ export function layout(title, body, { admin = false, extraHead = '' } = {}) {
 <link rel="icon" href="/favicon.svg" type="image/svg+xml"><link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <style>${CSS}</style>${extraHead}</head><body>
 <header class="top"><div class="in"><a class="brand" href="${admin ? '/admin' : '/'}">${BRAND_MARK}<span>${esc(SERVICE_NAME)}</span></a>
-<nav>${admin ? '<a href="/">公開ページ</a><a href="/admin/events/new">イベントを作る</a>' : '<a href="/">イベント一覧</a><a href="/new">イベントを作る</a>'}</nav></div></header>
+<nav>${admin ? '<a href="/">公開ページ</a><a href="/admin/events/new">イベントを作る</a><a href="/admin/reserve">予約する</a>' : '<a href="/">イベント一覧</a><a href="/new">イベントを作る</a>'}</nav></div></header>
 <main>${body}</main>
 <footer>${esc(SERVICE_NAME)}<a href="/tokushoho">特定商取引法に基づく表記</a></footer></body></html>`;
 }
@@ -610,7 +610,7 @@ const ICON = {
   globe: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.5 2.6 3.5 5.4 3.5 8.5s-1 5.9-3.5 8.5c-2.5-2.6-3.5-5.4-3.5-8.5s1-5.9 3.5-8.5z"/></svg>',
 };
 
-const FORM_CSS = `
+export const FORM_CSS = `
 .ef{max-width:640px;margin:0 auto}
 .ef-top{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:4px}
 .ef-top a{font-size:14px;color:var(--gray);text-decoration:none}

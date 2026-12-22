@@ -804,3 +804,130 @@ test('前のアドレス（REDIRECT_HOSTS）で開いたら、今のアドレス
     await m.dispose();
   }
 });
+
+// ---- 予約する（コートを予約できる施設） ----
+const FACILITY = {
+  name: '東京タワー ピックルボールコート',
+  url: 'https://reserva.example/tokyotower',
+  address: '東京都港区芝公園4-2-8',
+  station: '赤羽橋駅 徒歩約5分',
+  price: '1面1時間 4,400円〜',
+  place: 'outdoor',
+  rental: 'paid',
+  rental_fee: '1本 500円',
+};
+const facilityForm = (obj, sports = ['ピックルボール']) => {
+  const p = new URLSearchParams(obj);
+  for (const s of sports) p.append('sports', s);
+  return p;
+};
+const postFacility = (path, obj, sports) => req(path, { method: 'POST', body: facilityForm(obj, sports), headers: { 'Content-Type': 'application/x-www-form-urlencoded', Cookie: cookie } });
+
+test('予約する：主催者のヘッダーに「予約する」。施設の画面はログインしないと開けない', async () => {
+  const top = await (await req('/admin', { headers: { Cookie: cookie } })).text();
+  assert.match(top, /<a href="\/admin\/events\/new">イベントを作る<\/a><a href="\/admin\/reserve">予約する<\/a>/);
+  for (const p of ['/admin/reserve', '/admin/facilities', '/admin/facilities/new']) {
+    const r = await req(p);
+    assert.equal(r.status, 303, p);
+    assert.equal(r.headers.get('Location'), '/admin/login');
+  }
+  assert.equal((await req('/admin/facilities', { method: 'POST', body: facilityForm(FACILITY), headers: { 'Content-Type': 'application/x-www-form-urlencoded' } })).status, 303);
+  assert.equal((await DB.prepare('SELECT COUNT(*) AS n FROM facilities').first()).n, 0);
+});
+
+test('予約する：施設を追加すると一覧に名前・最寄駅・住所・料金・ラケット・屋内屋外・予約ボタンが出る', async () => {
+  const r = await postFacility('/admin/facilities', FACILITY, ['ピックルボール', 'テニス']);
+  assert.equal(r.status, 303);
+  assert.equal(r.headers.get('Location'), '/admin/facilities?flash=created');
+  const h = await (await req('/admin/reserve', { headers: { Cookie: cookie } })).text();
+  assert.match(h, /東京タワー ピックルボールコート/);
+  assert.match(h, /<a class="btn primary" href="https:\/\/reserva\.example\/tokyotower" target="_blank" rel="noopener">予約する/);
+  assert.match(h, /赤羽橋駅 徒歩約5分/);
+  assert.match(h, /1面1時間 4,400円〜/);
+  assert.match(h, /<span class="badge paid">有料 1本 500円<\/span>/);
+  assert.match(h, /<span class="badge pl-outdoor">屋外<\/span>/);
+  assert.match(h, /<span class="badge">テニス<\/span>/);
+  // 住所：押すと地図アプリを選ぶシート（Googleマップ・Appleマップ・キャンセル）。JS がないときは Googleマップを開く
+  const id = (await DB.prepare('SELECT id FROM facilities').first()).id;
+  assert.match(h, new RegExp(`<a class="addr" href="https://www\\.google\\.com/maps/search/\\?api=1&amp;query=[^"]+" target="_blank" rel="noopener" data-sheet="map-${id}">東京都港区芝公園4-2-8</a>`));
+  assert.match(h, new RegExp(`<dialog id="map-${id}" class="sheet"`));
+  assert.match(h, /Googleマップで開く<\/a><a class="sheet-b" href="https:\/\/maps\.apple\.com\/\?q=[^"]+" target="_blank" rel="noopener">Appleマップで開く/);
+  assert.match(h, /<button class="sheet-c" type="submit">キャンセル<\/button>/);
+  assert.match(h, /<script src="\/reserve\.js\?v=[a-z0-9]+" defer><\/script>/);
+  await DB.prepare('DELETE FROM facilities').run();
+});
+
+test('予約する：必須（施設名・URL・対象スポーツ）が足りないとまとめて知らせる。URL は http(s) だけ', async () => {
+  let r = await postFacility('/admin/facilities', { name: '', url: '' }, []);
+  assert.equal(r.status, 400);
+  assert.match(await r.text(), /次の欄を入れてください：施設名・予約ページの URL・対象スポーツ/);
+  r = await postFacility('/admin/facilities', { ...FACILITY, url: 'javascript:alert(1)' });
+  assert.equal(r.status, 400);
+  assert.match(await r.text(), /予約ページの URL は https:\/\/ から始まる形で入れてください。/);
+  // ほかのスポーツは自由に入れられる（「、」で区切る）
+  r = await postFacility('/admin/facilities', { ...FACILITY, sport_other: 'スカッシュ、ラケットボール' }, []);
+  assert.equal(r.status, 303);
+  const row = await DB.prepare('SELECT sports, rental_fee FROM facilities').first();
+  assert.deepEqual(JSON.parse(row.sports), ['スカッシュ', 'ラケットボール']);
+  // 有料でないときは貸し出しの料金を残さない
+  const id = (await DB.prepare('SELECT id FROM facilities').first()).id;
+  r = await postFacility(`/admin/facilities/${id}`, { ...FACILITY, rental: 'free' });
+  assert.equal(r.status, 303);
+  assert.equal((await DB.prepare('SELECT rental, rental_fee FROM facilities').first()).rental_fee, '');
+  await DB.prepare('DELETE FROM facilities').run();
+});
+
+test('予約する：スポーツ・屋内／屋外・ラケット貸し出しあり・文字で絞り込める', async () => {
+  await postFacility('/admin/facilities', { ...FACILITY, name: 'A 屋内コート', station: '銀座駅 徒歩約2分', place: 'indoor', rental: 'free' });
+  await postFacility('/admin/facilities', { ...FACILITY, name: 'B 屋外コート', station: '豊洲駅 徒歩約7分', place: 'outdoor', rental: 'none' }, ['テニス']);
+  await postFacility('/admin/facilities', { ...FACILITY, name: 'C 両方あるコート', station: '渋谷駅 徒歩約6分', place: 'both', rental: '' });
+  const names = async (qs) => [...(await (await req(`/admin/reserve${qs}`, { headers: { Cookie: cookie } })).text()).matchAll(/<h2 class="rv-name">([^<]+)<\/h2>/g)].map((m) => m[1]);
+  assert.deepEqual(await names(''), ['A 屋内コート', 'B 屋外コート', 'C 両方あるコート']);
+  assert.deepEqual(await names('?place=indoor'), ['A 屋内コート', 'C 両方あるコート']);
+  assert.deepEqual(await names('?place=outdoor'), ['B 屋外コート', 'C 両方あるコート']);
+  assert.deepEqual(await names(`?sport=${encodeURIComponent('テニス')}`), ['B 屋外コート']);
+  assert.deepEqual(await names('?racket=1'), ['A 屋内コート']);
+  assert.deepEqual(await names(`?q=${encodeURIComponent('豊洲')}`), ['B 屋外コート']);
+  assert.deepEqual(await names(`?q=${encodeURIComponent('ｃ')}`), ['C 両方あるコート']); // 全角・大文字も同じに扱う
+  const h = await (await req('/admin/reserve?place=indoor', { headers: { Cookie: cookie } })).text();
+  assert.match(h, /<a class="rv-chip" href="\/admin\/reserve" aria-current="true">屋内<\/a>/); // もう一度押すと外れる
+  assert.match(h, /2件（全3件）/);
+  assert.match(h, /<span class="none">未確認<\/span>/); // ラケットを選んでいない施設
+  await DB.prepare('DELETE FROM facilities').run();
+});
+
+test('予約する：施設を編集・削除できる（削除は確かめてから）', async () => {
+  await postFacility('/admin/facilities', FACILITY);
+  const id = (await DB.prepare('SELECT id FROM facilities').first()).id;
+  const edit = await (await req(`/admin/facilities/${id}`, { headers: { Cookie: cookie } })).text();
+  assert.match(edit, /施設を編集/);
+  assert.match(edit, /value="東京タワー ピックルボールコート"/);
+  assert.match(edit, /<input type="radio" name="place" value="outdoor" checked>/);
+  assert.match(edit, /<input type="checkbox" name="sports" value="ピックルボール" checked>/);
+  let r = await req(`/admin/facilities/${id}/delete`, { headers: { Cookie: cookie } });
+  assert.match(await r.text(), /施設を削除しますか？/);
+  r = await adminPost(`/admin/facilities/${id}/delete`, {});
+  assert.equal(r.status, 200); // 確かめる前は消さない
+  assert.equal((await DB.prepare('SELECT COUNT(*) AS n FROM facilities').first()).n, 1);
+  r = await adminPost(`/admin/facilities/${id}/delete`, { confirm: 'yes' });
+  assert.equal(r.headers.get('Location'), '/admin/facilities?flash=deleted');
+  assert.equal((await DB.prepare('SELECT COUNT(*) AS n FROM facilities').first()).n, 0);
+});
+
+test('予約する：Google の施設検索は GOOGLE_MAPS_API_KEY があるときだけ。スクリプトは印つきで配る', async () => {
+  const noKey = await (await req('/admin/facilities/new', { headers: { Cookie: cookie } })).text();
+  assert.doesNotMatch(noKey, /data-fsearch/);
+  assert.match(noKey, /<form class="ef" id="facility-form" method="post" action="\/admin\/facilities" novalidate>/);
+  const v = noKey.match(/\/reserve\.js\?v=([a-z0-9]+)/)[1];
+  assert.equal((await req(`/reserve.js?v=${v}`)).headers.get('Cache-Control'), 'public, max-age=31536000, immutable');
+  assert.equal((await req('/reserve.js')).headers.get('Cache-Control'), 'no-cache');
+  const { m: m2 } = await start({ GOOGLE_MAPS_API_KEY: 'test-key' });
+  try {
+    const login = await m2.dispatchFetch(BASE + '/admin/login', { method: 'POST', body: form({ password: 'secret-pass' }), headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, redirect: 'manual' });
+    const c = login.headers.get('Set-Cookie').split(';')[0];
+    const h = await (await m2.dispatchFetch(BASE + '/admin/facilities/new', { headers: { Cookie: c } })).text();
+    assert.match(h, /<input data-fsearch data-maps-key="test-key"/);
+  } finally {
+    await m2.dispose();
+  }
+});
