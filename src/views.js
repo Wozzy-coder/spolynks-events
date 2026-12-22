@@ -26,15 +26,15 @@ export function payNote(e, reg = null) {
 }
 
 /** 現地払いを選んだ人へ */
-export const ONSITE_NOTE = '現地払い：当日、会場でお支払いください';
+export const ONSITE_NOTE = '現地払い（現金のみ）：当日、会場でお支払いください';
 
 /** 参加費の欄（イベントのページ・申込み画面）。現地払いも選べるときは、両方の金額を出す */
 function feeHtml(e) {
   if (!e.pay_onsite) return `${esc(yen(e.fee_yen))}<br><span class="muted">${esc(payNote(e))}</span>`;
   if (!e.pay_online) return `${esc(yen(e.onsite_fee_yen))}<br><span class="muted">${esc(ONSITE_NOTE)}</span>`;
-  return `<span class="fees"><span>オンライン決済</span><b>${esc(yen(e.fee_yen))}</b><span>現地払い</span><b>${esc(yen(e.onsite_fee_yen))}</b></span><span class="muted">お申込みのときに、どちらで払うかを選べます${
-    e.approval_required ? '。オンライン決済は、主催者が承認したときに引き落とします' : ''
-  }</span>`;
+  return `<span class="fees"><span>オンライン決済</span><b>${esc(yen(e.fee_yen))}</b><span>現地払い（現金のみ）</span><b>${esc(yen(e.onsite_fee_yen))}</b></span>${
+    e.approval_required ? '<span class="muted">オンライン決済は、主催者が承認したときに引き落とします</span>' : ''
+  }`;
 }
 
 /** 一覧の金額バッジ：オンライン決済の金額。現地払いのみならその金額、どちらもなければ無料 */
@@ -60,7 +60,7 @@ const approvalHtml = (e) => (e.approval_required ? '<dt>参加方法</dt><dd>承
 
 /** キャンセル規定（カード払いのイベントだけ） */
 const policyHtml = (e) =>
-  e.pay_online ? `<dt>キャンセル規定${e.pay_onsite ? '<br>（オンライン決済）' : ''}</dt><dd><ul class="policy">${policyLines(e).map((l) => `<li>${esc(l)}</li>`).join('')}</ul></dd>` : '';
+  e.pay_online ? `<dt>キャンセル規定</dt><dd>${e.pay_onsite ? '<span class="muted">オンライン決済で払った場合</span>' : ''}<ul class="policy">${policyLines(e).map((l) => `<li>${esc(l)}</li>`).join('')}</ul></dd>` : '';
 
 const CSS = `
 .policy{margin:0;padding-left:1.2em;font-size:14px}
@@ -100,8 +100,10 @@ a.card:hover{border-color:var(--navy)}
 .badge.ok{background:var(--lime)}
 .badge.warn{background:#fff3cd}
 .badge.ng{background:#fde2e1;color:var(--red)}
-dl.info{display:grid;grid-template-columns:6em 1fr;gap:6px 12px;margin:0}
-dl.info dt{color:var(--gray);font-size:14px}
+dl.info{display:grid;grid-template-columns:max-content 1fr;gap:6px 12px;margin:0}
+.paysel+.muted,.paysel~dl.info{margin-top:12px}
+form dl.info{margin-bottom:16px}
+dl.info dt{color:var(--gray);font-size:14px;white-space:nowrap}
 dl.info dd{margin:0}
 .desc{white-space:pre-wrap}
 form .f{margin:14px 0}
@@ -202,7 +204,7 @@ dl.info.legal dt{font-weight:700}
 dl.info.legal dd{margin:0 0 14px}
 dl.info.legal dd ul{margin:0 0 6px;padding-left:1.2em}
 @media (min-width:640px){dl.info.legal{grid-template-columns:11em 1fr;gap:12px 16px}dl.info.legal dd{margin:0}}
-@media (max-width:560px){.row{grid-template-columns:1fr}dl.info{grid-template-columns:5em 1fr}}
+@media (max-width:560px){.row{grid-template-columns:1fr}dl.info:not(.legal){grid-template-columns:max-content 1fr;gap:6px 10px}}
 /* 動き：短く・やわらかく。端末で「動きを減らす」にしている人には出さない */
 :root{--ease:cubic-bezier(.2,.8,.2,1);--spring:cubic-bezier(.34,1.4,.64,1)}
 @keyframes page-in{from{opacity:0;transform:translateY(8px)}}
@@ -390,10 +392,10 @@ function payChoiceHtml(e, { full, values = {} }) {
   if (!e.pay_online) return `<p class="muted">${onsiteText}</p>`;
   const onsite = values.pay_method === 'onsite';
   return `<fieldset class="paysel"><legend>お支払い方法</legend>
-<label><input type="radio" name="pay_method" value="card"${onsite ? '' : ' checked'}><span>オンライン決済で払う<small>${full ? 'キャンセル待ちの間はお支払い不要' : '次の画面でカード払い'}</small></span><span class="amt">${esc(yen(e.fee_yen))}</span></label>
-<label><input type="radio" name="pay_method" value="onsite"${onsite ? ' checked' : ''}><span>当日、会場で払う<small>現地払い</small></span><span class="amt">${esc(yen(e.onsite_fee_yen))}</span></label>
+<label><input type="radio" name="pay_method" value="card"${onsite ? '' : ' checked'}><span>オンライン決済${full ? '<small>キャンセル待ちの間はお支払い不要</small>' : ''}</span><span class="amt">${esc(yen(e.fee_yen))}</span></label>
+<label><input type="radio" name="pay_method" value="onsite"${onsite ? ' checked' : ''}><span>現地払い（現金のみ）</span><span class="amt">${esc(yen(e.onsite_fee_yen))}</span></label>
 </fieldset>
-<p class="muted">オンライン決済：${cardText}</p><p class="muted">現地払い：${onsiteText}</p>
+${full || e.approval_required ? `<p class="muted">オンライン決済：${cardText}</p>` : ''}
 <dl class="info">${policyHtml(e)}</dl>`;
 }
 
@@ -513,7 +515,7 @@ export function tokushohoPage({ contact = '' } = {}) {
     ['メールアドレス', contact ? `<a href="mailto:${esc(contact)}">${esc(contact)}</a>` : '準備中', true],
     ['販売価格', '各イベントのページに表示する参加費（税込）'],
     ['参加費以外に必要な料金', '会場までの交通費、インターネットの通信料などは、お客様のご負担となります'],
-    ['お支払い方法', 'クレジットカード（Stripe）。イベントによっては、当日、会場でのお支払い（現地払い）も選べます'],
+    ['お支払い方法', 'クレジットカード（Stripe）。イベントによっては、当日、会場でのお支払い（現地払い・現金のみ）も選べます'],
     ['お支払いの時期', 'お申込みのとき（キャンセル待ちの場合は、繰り上がったとき）。現地払いを選んだ場合は、開催当日に会場で。承認制のイベントは、お申込みのときにカードで参加費を仮押さえし、主催者が承認したときに引き落とします。承認されなかった場合は請求しません'],
     ['サービスの提供時期', '各イベントのページに記載の日時'],
     [

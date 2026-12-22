@@ -207,10 +207,9 @@ export const estimateFee = (paid) => Math.ceil(Number(paid) * FEE_RATE_FALLBACK)
 export function policyLines(e) {
   const md = (v) => fmtDateTime(v).replace(/ \d\d:\d\d$/, '');
   return [
-    `${fmtDateTime(fullRefundUntil(e))} まで（開催日の3日前）：全額返金`,
-    `${fmtDateTime(halfRefundUntil(e))} まで（開催日の前日）：50%返金`,
-    `開催日の当日（${md(e.starts_at)}）・連絡なしの欠席：返金なし`,
-    `参加者の都合による返金は、決済手数料（3.6%）を差し引いた額で計算します`,
+    `3日前まで（${md(fullRefundUntil(e))}）：決済手数料3.6%を引いて返金`,
+    `前日まで（${md(halfRefundUntil(e))}）：決済手数料3.6%を引いて50%返金`,
+    `当日（${md(e.starts_at)}）・連絡なしの欠席：返金なし`,
     `主催者の都合で中止した場合：全額返金`,
   ];
 }
