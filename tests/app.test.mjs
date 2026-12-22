@@ -914,9 +914,9 @@ test('予約する：施設を編集・削除できる（削除は確かめて�
   assert.equal((await DB.prepare('SELECT COUNT(*) AS n FROM facilities').first()).n, 0);
 });
 
-test('予約する：Google の施設検索は GOOGLE_MAPS_API_KEY があるときだけ。スクリプトは印つきで配る', async () => {
+test('予約する：Google の候補（施設名・住所・最寄駅・場所）は GOOGLE_MAPS_API_KEY があるときだけ。スクリプトは印つきで配る', async () => {
   const noKey = await (await req('/admin/facilities/new', { headers: { Cookie: cookie } })).text();
-  assert.doesNotMatch(noKey, /data-fsearch/);
+  assert.doesNotMatch(noKey, /data-ac=/);
   assert.match(noKey, /<form class="ef" id="facility-form" method="post" action="\/admin\/facilities" novalidate>/);
   const v = noKey.match(/\/reserve\.js\?v=([a-z0-9]+)/)[1];
   assert.equal((await req(`/reserve.js?v=${v}`)).headers.get('Cache-Control'), 'public, max-age=31536000, immutable');
@@ -926,8 +926,64 @@ test('予約する：Google の施設検索は GOOGLE_MAPS_API_KEY があると�
     const login = await m2.dispatchFetch(BASE + '/admin/login', { method: 'POST', body: form({ password: 'secret-pass' }), headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, redirect: 'manual' });
     const c = login.headers.get('Set-Cookie').split(';')[0];
     const h = await (await m2.dispatchFetch(BASE + '/admin/facilities/new', { headers: { Cookie: c } })).text();
-    assert.match(h, /<input data-fsearch data-maps-key="test-key"/);
+    assert.match(h, /<form class="ef" id="facility-form" method="post" action="\/admin\/facilities" novalidate data-maps-key="test-key">/);
+    for (const k of ['name', 'address', 'station']) assert.match(h, new RegExp(`name="${k}"[^>]* data-ac="${k}"`));
+    await m2.dispatchFetch(BASE + '/admin/facilities', { method: 'POST', body: facilityForm(FACILITY), headers: { Cookie: c, 'Content-Type': 'application/x-www-form-urlencoded' }, redirect: 'manual' });
+    const list = await (await m2.dispatchFetch(BASE + '/admin/reserve', { headers: { Cookie: c } })).text();
+    assert.match(list, /data-where data-maps-key="test-key"/);
+    const adm = await (await m2.dispatchFetch(BASE + '/admin/facilities', { headers: { Cookie: c } })).text();
+    assert.match(adm, /位置が未設定の施設が1件あります/);
+    assert.match(adm, /data-geo-run>Google から位置をまとめて設定/);
   } finally {
     await m2.dispose();
   }
+});
+
+test('予約する：駅名・地名の位置から 10km 以内を近い順に出す（位置が未設定の施設は出ない）', async () => {
+  // 東京駅 35.6812,139.7671 から：銀座（約1km）・豊洲（約4km）・横浜（約28km）
+  await postFacility('/admin/facilities', { ...FACILITY, name: '豊洲コート', lat: '35.6550', lng: '139.7960' });
+  await postFacility('/admin/facilities', { ...FACILITY, name: '銀座コート', lat: '35.6717', lng: '139.7650' });
+  await postFacility('/admin/facilities', { ...FACILITY, name: '横浜コート', lat: '35.4658', lng: '139.6223' });
+  await postFacility('/admin/facilities', { ...FACILITY, name: '位置なしコート' });
+  const page = async (qs) => (await req(`/admin/reserve${qs}`, { headers: { Cookie: cookie } })).text();
+  const names = (h) => [...h.matchAll(/<h2 class="rv-name">([^<]+)<\/h2>/g)].map((m) => m[1]);
+  let h = await page(`?where=${encodeURIComponent('東京駅')}&lat=35.6812&lng=139.7671`);
+  assert.deepEqual(names(h), ['銀座コート', '豊洲コート']);
+  assert.match(h, /<b>「東京駅」<\/b>から10km 以内・近い順　2件/);
+  assert.match(h, /位置が未設定の施設（1件）は出ていません/);
+  assert.match(h, /<span class="badge dist">約1\.1km<\/span>/);
+  // 絞り込みのボタンも場所を引き継ぐ
+  assert.match(h, /href="\/admin\/reserve\?where=%E6%9D%B1%E4%BA%AC%E9%A7%85&amp;lat=35\.68120&amp;lng=139\.76710&amp;place=indoor"/);
+  // 位置がわからない（JS がない・Google がない）ときは文字で探す
+  await DB.prepare("UPDATE facilities SET station = '豊洲駅 徒歩約5分' WHERE name = '豊洲コート'").run();
+  h = await page(`?where=${encodeURIComponent('豊洲')}`);
+  assert.deepEqual(names(h), ['豊洲コート']);
+  // 位置は保存のたびに受け取る。おかしな値は入れない
+  const id = (await DB.prepare("SELECT id FROM facilities WHERE name = '横浜コート'").first()).id;
+  await postFacility(`/admin/facilities/${id}`, { ...FACILITY, name: '横浜コート', lat: '999', lng: '139' });
+  assert.equal((await DB.prepare('SELECT lat FROM facilities WHERE id = ?').bind(id).first()).lat, null);
+  await DB.prepare('DELETE FROM facilities').run();
+});
+
+test('予約する：位置をまとめて設定できる（主催者だけ）', async () => {
+  await postFacility('/admin/facilities', FACILITY);
+  const id = (await DB.prepare('SELECT id FROM facilities').first()).id;
+  const body = new URLSearchParams([['id', id], ['lat', '35.6586'], ['lng', '139.7454'], ['id', 'nosuchid'], ['lat', 'x'], ['lng', '1']]);
+  let r = await req('/admin/facilities/locations', { method: 'POST', body, headers: { 'Content-Type': 'application/x-www-form-urlencoded' } });
+  assert.equal(r.status, 303); // ログインしていない
+  r = await req('/admin/facilities/locations', { method: 'POST', body, headers: { 'Content-Type': 'application/x-www-form-urlencoded', Cookie: cookie } });
+  assert.deepEqual(await r.json(), { updated: 1 });
+  const row = await DB.prepare('SELECT lat, lng FROM facilities WHERE id = ?').bind(id).first();
+  assert.deepEqual([row.lat, row.lng], [35.6586, 139.7454]);
+  await DB.prepare('DELETE FROM facilities').run();
+});
+
+test('予約する：料金は時間帯ごとに1行ずつ出す（金額のない行は小見出し）', async () => {
+  await postFacility('/admin/facilities', { ...FACILITY, price: 'Oneコート\r\n平日（6:00-18:00）7,000円\r\n\r\n土日祝（6:00-23:00）10,000円' });
+  assert.equal((await DB.prepare('SELECT price FROM facilities').first()).price, 'Oneコート\n平日（6:00-18:00）7,000円\n土日祝（6:00-23:00）10,000円');
+  const h = await (await req('/admin/reserve', { headers: { Cookie: cookie } })).text();
+  assert.match(h, /<span class="price"><span class="ph">Oneコート<\/span><span>平日（6:00-18:00）7,000円<\/span><span>土日祝（6:00-23:00）10,000円<\/span><\/span>/);
+  const edit = await (await req(`/admin/facilities/${(await DB.prepare('SELECT id FROM facilities').first()).id}`, { headers: { Cookie: cookie } })).text();
+  assert.match(edit, /<textarea name="price"[^>]*>Oneコート\n平日/);
+  await DB.prepare('DELETE FROM facilities').run();
 });

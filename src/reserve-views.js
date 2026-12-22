@@ -49,6 +49,30 @@ const CSS = `
 .rv .btn{display:inline-flex;align-items:center;gap:6px;padding:10px 18px;font-size:15px;white-space:nowrap}
 .rv .btn svg{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
 .rv-note{font-size:12px;color:var(--gray);margin:16px 2px 0}
+.rv-where{position:relative}
+.rv-where .loc-list{position:absolute;left:0;right:0;top:calc(100% + 4px);z-index:5;background:#fff;border:1px solid var(--line);border-radius:12px;overflow:hidden;box-shadow:0 8px 24px rgba(9,39,66,.12)}
+.rv-where .loc-list button{padding-left:16px}
+.rv-boxes{display:grid;gap:8px}
+@media (min-width:640px){.rv-boxes{grid-template-columns:1fr 1fr}}
+.rv-here{flex:none;font-size:12px;font-weight:700;color:#1a5fb4;background:none;border:0;padding:6px 0 6px 8px;white-space:nowrap}
+.rv-near{color:var(--gray);font-size:13px;margin:4px 2px 8px}
+.rv-near b{color:var(--navy)}
+.badge.dist{background:var(--navy);color:#fff}
+.price{display:grid;gap:1px}
+.price .ph{color:var(--gray);font-size:12px;margin-top:4px}
+.price .ph:first-child{margin-top:0}
+.price span:not(.ph){white-space:nowrap}
+.fa-row .badge{margin:0 0 0 6px;font-size:11px}
+.fld>label>span{display:block;font-size:13px;color:var(--gray);font-weight:700}
+.fld>label>span .req{margin-left:6px}
+.fld .ac input{font-weight:700}
+.fld textarea{field-sizing:content;width:100%;box-sizing:border-box;border:0;background:transparent;color:var(--navy);font:inherit;font-size:16px;font-weight:700;padding:6px 0;resize:vertical;min-height:96px}
+.fld textarea:focus{outline:none;box-shadow:inset 0 -2px 0 var(--lime)}
+.fld .ac{position:relative}
+.fld .loc-list{border:1px solid var(--line);border-radius:12px;overflow:hidden;margin-top:4px;background:#fff}
+.fld .loc-list button{padding-left:16px}
+.geo{font-size:12px;color:var(--gray);margin:6px 4px 0}
+.geo.ok{color:#1a7f37}
 .sheet{margin:auto auto 0;width:min(480px,100%);max-width:100%;max-height:none;border:0;padding:10px 12px calc(14px + env(safe-area-inset-bottom));background:transparent;color:var(--navy)}
 .sheet::backdrop{background:rgba(9,39,66,.45)}
 .sheet[open]{animation:sheet-up .28s var(--ease)}
@@ -86,16 +110,44 @@ const CSS = `
 const head = () => `<style>${CSS}</style><script src="/reserve.js?v=${RESERVE_VERSION}" defer></script>`;
 const norm = (s) => String(s ?? '').normalize('NFKC').toLowerCase();
 
-/** 一覧の絞り込み（施設名・駅・住所の文字、スポーツ、屋内・屋外、ラケット貸し出しあり） */
-export function filterFacilities(list, { q = '', sport = '', place = '', racket = false } = {}) {
+export const NEAR_KM = 10;
+
+/** 2点の距離（km） */
+export function distanceKm(a, b) {
+  const r = (x) => (x * Math.PI) / 180;
+  const dLat = r(b.lat - a.lat), dLng = r(b.lng - a.lng);
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(r(a.lat)) * Math.cos(r(b.lat)) * Math.sin(dLng / 2) ** 2;
+  return 2 * 6371 * Math.asin(Math.sqrt(h));
+}
+const hasPos = (f) => Number.isFinite(f.lat) && Number.isFinite(f.lng);
+
+/** 一覧の絞り込み（施設名・駅・住所の文字、スポーツ、屋内・屋外、ラケット貸し出しあり）。
+    場所（緯度・経度）があれば 10km 以内だけを近い順に並べ、distance（km）を付ける。
+    場所の文字だけ（位置がわからない）なら、駅・住所・施設名の文字で探す */
+export function filterFacilities(list, { q = '', where = '', at = null, sport = '', place = '', racket = false } = {}) {
   const words = norm(q).split(/\s+/).filter(Boolean);
-  return list.filter((f) => {
+  const whereWords = at ? [] : norm(where).split(/\s+/).filter(Boolean);
+  const out = list.filter((f) => {
     if (sport && !f.sports.includes(sport)) return false;
     if (place && !(f.place === place || f.place === 'both')) return false;
     if (racket && !['free', 'paid'].includes(f.rental)) return false;
     const hay = norm(`${f.name} ${f.station} ${f.address}`);
-    return words.every((w) => hay.includes(w));
+    return words.every((w) => hay.includes(w)) && whereWords.every((w) => hay.includes(w));
   });
+  if (!at) return out;
+  return out
+    .filter(hasPos)
+    .map((f) => ({ ...f, distance: distanceKm(at, f) }))
+    .filter((f) => f.distance <= NEAR_KM)
+    .sort((a, b) => a.distance - b.distance);
+}
+const kmText = (d) => (d < 1 ? `約${Math.max(100, Math.round(d * 10) * 100)}m` : `約${d.toFixed(1)}km`);
+
+/** 料金：1行ずつ出す。金額のない行（「Oneコート」など）は小見出し */
+function priceHtml(v) {
+  const lines = String(v || '').split('\n').map((x) => x.trim()).filter(Boolean);
+  if (!lines.length) return '<span class="none">未確認</span>';
+  return `<span class="price">${lines.map((l) => `<span${/[0-9０-９]/.test(l) && /円/.test(l) ? '' : ' class="ph"'}>${esc(l)}</span>`).join('')}</span>`;
 }
 
 const placeBadge = (f) => (f.place ? `<span class="badge pl-${f.place}">${PLACES[f.place]}</span>` : '');
@@ -112,12 +164,12 @@ function card(f) {
     ? `<a class="addr" href="${esc(mapLinks(mapQuery(f)).google)}" target="_blank" rel="noopener" data-sheet="map-${esc(f.id)}">${esc(f.address)}</a>`
     : '<span class="none">未確認</span>';
   return `<article class="rv">
-<div><h2 class="rv-name">${esc(f.name)}</h2><div class="rv-tags">${f.sports.map((s) => `<span class="badge">${esc(s)}</span>`).join('')}${placeBadge(f)}</div></div>
+<div><h2 class="rv-name">${esc(f.name)}</h2><div class="rv-tags">${f.distance != null ? `<span class="badge dist">${kmText(f.distance)}</span>` : ''}${f.sports.map((s) => `<span class="badge">${esc(s)}</span>`).join('')}${placeBadge(f)}</div></div>
 <a class="btn primary" href="${esc(f.url)}" target="_blank" rel="noopener">予約する${ICON.ext}</a>
 <dl class="rv-meta">
 <div><dt>${ICON.train}最寄駅</dt><dd>${orNone(f.station)}</dd></div>
 <div><dt>${ICON.pin}住所</dt><dd>${addr}</dd></div>
-<div><dt>${ICON.yen}料金</dt><dd>${orNone(f.price)}</dd></div>
+<div><dt>${ICON.yen}料金</dt><dd>${priceHtml(f.price)}</dd></div>
 <div><dt>${ICON.paddle}ラケット</dt><dd>${rentalHtml(f)}</dd></div>
 </dl></article>`;
 }
@@ -129,13 +181,15 @@ function sheet(f) {
   return `<dialog id="map-${esc(f.id)}" class="sheet" aria-label="地図アプリで開く"><div class="sheet-g"><p class="sheet-h">${esc(f.name)}<small>${esc(f.address)}</small></p><a class="sheet-b" href="${esc(l.google)}" target="_blank" rel="noopener">Googleマップで開く</a><a class="sheet-b" href="${esc(l.apple)}" target="_blank" rel="noopener">Appleマップで開く</a></div><form method="dialog"><button class="sheet-c" type="submit">キャンセル</button></form></dialog>`;
 }
 
-export function reserveListPage(all, { q = '', sport = '', place = '', racket = false } = {}) {
-  const state = { q, sport, place, racket };
+export function reserveListPage(all, { q = '', where = '', at = null, sport = '', place = '', racket = false, mapsKey = '' } = {}) {
+  const state = { q, where, at, sport, place, racket };
   const shown = filterFacilities(all, state);
   const href = (change) => {
     const s = { ...state, ...change };
     const p = new URLSearchParams();
     if (s.q) p.set('q', s.q);
+    if (s.where) p.set('where', s.where);
+    if (s.where && s.at) { p.set('lat', s.at.lat.toFixed(5)); p.set('lng', s.at.lng.toFixed(5)); }
     if (s.sport) p.set('sport', s.sport);
     if (s.place) p.set('place', s.place);
     if (s.racket) p.set('racket', '1');
@@ -155,14 +209,23 @@ export function reserveListPage(all, { q = '', sport = '', place = '', racket = 
     .filter(Boolean)
     .map(([k, v]) => `<input type="hidden" name="${k}" value="${esc(v)}">`)
     .join('');
-  const filtered = q || sport || place || racket;
+  const filtered = q || where || sport || place || racket;
+  const noPos = at ? all.filter((f) => !hasPos(f)).length : 0;
+  const count = at && where
+    ? `<p class="rv-near"><b>「${esc(where)}」</b>から${NEAR_KM}km 以内・近い順　${shown.length}件${noPos ? `<br><small>位置が未設定の施設（${noPos}件）は出ていません。</small>` : ''}</p>`
+    : `<p class="rv-count">${shown.length}件${filtered && shown.length !== all.length ? `（全${all.length}件）` : ''}</p>`;
   const body = !all.length
     ? '<p class="muted">まだ施設がありません。</p><p><a class="btn primary" href="/admin/facilities/new">＋ 施設を追加</a></p>'
-    : `<form class="rv-filter" method="get" action="/admin/reserve" role="search">
-<label class="rv-search">${ICON.search}<input type="search" name="q" value="${esc(q)}" placeholder="施設名・駅名・住所で探す" aria-label="施設名・駅名・住所で探す" enterkeyhint="search"></label>${hidden}
+    : `<form class="rv-filter" method="get" action="/admin/reserve" role="search" id="rv-form">
+<div class="rv-boxes">
+<label class="rv-search">${ICON.search}<input type="search" name="q" value="${esc(q)}" placeholder="施設名・キーワード" aria-label="施設名・キーワード" enterkeyhint="search" list="rv-names" autocomplete="off"></label>
+<div class="rv-where"><label class="rv-search">${ICON.pin}<input type="search" name="where" value="${esc(where)}" placeholder="駅名・地名（近く${NEAR_KM}km）" aria-label="駅名・地名" enterkeyhint="search" autocomplete="off" data-where${mapsKey ? ` data-maps-key="${esc(mapsKey)}"` : ''} role="combobox" aria-expanded="false" aria-controls="rv-where-list"><button type="button" class="rv-here" data-here>現在地</button></label><div class="loc-list" id="rv-where-list" role="listbox" hidden data-where-list></div></div>
+</div>
+<input type="hidden" name="lat" value="${at ? at.lat.toFixed(5) : ''}" data-lat><input type="hidden" name="lng" value="${at ? at.lng.toFixed(5) : ''}" data-lng>${hidden}
+<datalist id="rv-names">${all.map((f) => `<option value="${esc(f.name)}">`).join('')}</datalist>
 <nav class="rv-chips" aria-label="絞り込み">${chips}</nav>
 </form>
-<p class="rv-count">${shown.length}件${filtered && shown.length !== all.length ? `（全${all.length}件）` : ''}</p>
+${count}
 ${shown.map(card).join('\n') || `<p class="muted">条件に合う施設がありません。<a href="/admin/reserve">絞り込みをやめる</a></p>`}
 ${shown.map(sheet).join('')}
 <p class="rv-note">料金や貸し出しは変わることがあります。くわしくは各施設のページでご確認ください。</p>`;
@@ -174,15 +237,20 @@ ${shown.map(sheet).join('')}
   );
 }
 
-/** 主催者用：登録した施設の一覧（押すと編集） */
-export function facilityAdminListPage(list, { flash = '' } = {}) {
+/** 主催者用：登録した施設の一覧（押すと編集）。位置が未設定の施設は Google からまとめて設定できる */
+export function facilityAdminListPage(list, { flash = '', mapsKey = '' } = {}) {
+  const missing = list.filter((f) => !hasPos(f));
   const rows = list
-    .map((f) => `<a class="fa-row" href="/admin/facilities/${esc(f.id)}"><b>${esc(f.name)}</b><small>${esc([...f.sports, PLACES[f.place]].filter(Boolean).join('・'))}　${esc(f.url)}</small></a>`)
+    .map((f) => `<a class="fa-row" href="/admin/facilities/${esc(f.id)}"><b>${esc(f.name)}${hasPos(f) ? '' : '<span class="badge warn">位置が未設定</span>'}</b><small>${esc([...f.sports, PLACES[f.place]].filter(Boolean).join('・'))}　${esc(f.url)}</small></a>`)
     .join('');
+  const bulk = missing.length && mapsKey
+    ? `<div class="notice" data-geo-bulk data-maps-key="${esc(mapsKey)}" data-items="${esc(JSON.stringify(missing.map((f) => ({ id: f.id, q: [f.name, f.address].filter(Boolean).join(' ') }))))}">位置が未設定の施設が${missing.length}件あります。位置がないと、駅名や地名で近くを探したときに出ません。<br><button class="small" type="button" data-geo-run>Google から位置をまとめて設定</button> <span data-geo-msg></span></div>`
+    : missing.length ? `<div class="notice">位置が未設定の施設が${missing.length}件あります。施設を開いて、施設名か住所を Google の候補から選び直すと設定されます。</div>` : '';
   return layout(
     '予約できる施設',
     `${flash ? `<div class="notice ok">${esc(flash)}</div>` : ''}<div class="rv-head"><h1>予約できる施設</h1><a href="/admin/reserve">「予約する」を見る</a></div>
 <p class="rv-lead">「予約する」に出す施設です。押すと編集できます。</p>
+${bulk}
 <p><a class="btn primary" href="/admin/facilities/new">＋ 施設を追加</a></p>
 ${rows ? `<div class="fa-list">${rows}</div>` : '<p class="muted">まだ施設がありません。</p>'}`,
     { admin: true, extraHead: head() },
@@ -191,30 +259,31 @@ ${rows ? `<div class="fa-list">${rows}</div>` : '<p class="muted">まだ施設�
 
 const REQ = '<span class="req">必須</span>';
 
-/** 施設の追加・編集。Google で探すと正式名称・住所・最寄駅が入る（キーがあるときだけ） */
+/** 施設の追加・編集。施設名・住所・最寄駅は入れると Google の候補が出る（キーがあるときだけ）。
+    施設名か住所を選ぶと、正式名称・住所・最寄駅・位置が入る */
 export function facilityForm(f, { error = '', mapsKey = '' } = {}) {
   const editing = Boolean(f?.id);
   const sports = f?.sports || [];
   const other = sports.filter((s) => !SPORTS.includes(s)).join('、');
   const radio = (name, opts, cur) =>
     Object.entries(opts).map(([v, label]) => `<label><input type="radio" name="${name}" value="${v}"${cur === v ? ' checked' : ''}>${label}</label>`).join('');
-  const find = mapsKey
-    ? `<div class="opts-h">Google で施設を探す</div>
-<div class="box"><div class="loc">${ICON.search}<div class="loc-in"><input data-fsearch data-maps-key="${esc(mapsKey)}" placeholder="施設名を入れると候補が出ます" aria-label="Google で施設を探す" autocomplete="off" role="combobox" aria-expanded="false" aria-controls="fsearch-list"></div></div><div class="loc-list" id="fsearch-list" role="listbox" hidden data-flist></div></div>
-<p class="find-msg" data-fmsg hidden></p>`
-    : '';
-  const body = `<form class="ef" id="facility-form" method="post" action="${editing ? `/admin/facilities/${esc(f.id)}` : '/admin/facilities'}" novalidate>
+  const ac = (kind) => (mapsKey ? ` data-ac="${kind}" autocomplete="off" role="combobox" aria-expanded="false" aria-controls="ac-${kind}"` : '');
+  const list = (kind) => (mapsKey ? `<div class="loc-list" id="ac-${kind}" role="listbox" hidden data-ac-list="${kind}"></div>` : '');
+  const pos = hasPos(f || {});
+  const body = `<form class="ef" id="facility-form" method="post" action="${editing ? `/admin/facilities/${esc(f.id)}` : '/admin/facilities'}" novalidate${mapsKey ? ` data-maps-key="${esc(mapsKey)}"` : ''}>
 <div class="ef-top"><a href="/admin/facilities">← もどる</a></div>
 <h1 style="margin:14px 0 6px">${editing ? '施設を編集' : '施設を追加'}</h1>
 ${error ? `<div class="notice err" role="alert">${esc(error)}</div>` : ''}
-${find}
 <div class="opts-h">施設</div>
 <div class="box">
-<label class="fld"><span>施設名（正式名称）${REQ}</span><input name="name" value="${esc(f?.name)}" required maxlength="120" aria-label="施設名"></label>
-<label class="fld"><span>住所</span><input name="address" value="${esc(f?.address)}" maxlength="200" aria-label="住所"></label>
-<label class="fld"><span>最寄駅</span><input name="station" value="${esc(f?.station)}" maxlength="100" placeholder="例：赤羽橋駅 徒歩約5分" aria-label="最寄駅"></label>
+<div class="fld"><label for="f-name"><span>施設名（正式名称）${REQ}</span></label><div class="ac"><input id="f-name" name="name" value="${esc(f?.name)}" required maxlength="120" aria-label="施設名"${mapsKey ? ' placeholder="入れると Google の候補が出ます"' : ''}${ac('name')}>${list('name')}</div></div>
+<div class="fld"><label for="f-address"><span>住所</span></label><div class="ac"><input id="f-address" name="address" value="${esc(f?.address)}" maxlength="200" aria-label="住所"${ac('address')}>${list('address')}</div></div>
+<div class="fld"><label for="f-station"><span>最寄駅</span></label><div class="ac"><input id="f-station" name="station" value="${esc(f?.station)}" maxlength="100" placeholder="例：赤羽橋駅 徒歩約5分" aria-label="最寄駅"${ac('station')}>${list('station')}</div></div>
 <label class="fld"><span>予約ページの URL${REQ}</span><input name="url" type="url" inputmode="url" value="${esc(f?.url)}" required maxlength="500" placeholder="https://" aria-label="予約ページの URL"></label>
 </div>
+<input type="hidden" name="lat" value="${pos ? f.lat : ''}" data-lat><input type="hidden" name="lng" value="${pos ? f.lng : ''}" data-lng>
+<p class="geo${pos ? ' ok' : ''}" data-geo>${pos ? '位置：設定済み（駅名や地名で近くを探したときに出ます）' : '位置：未設定（施設名か住所を Google の候補から選ぶと設定されます）'}</p>
+<p class="find-msg" data-fmsg hidden></p>
 <div class="opts-h">対象スポーツ${REQ}</div>
 <div class="box" data-sports><div class="sports">${SPORTS.map((s) => `<label><input type="checkbox" name="sports" value="${esc(s)}"${sports.includes(s) ? ' checked' : ''}>${esc(s)}</label>`).join('')}</div>
 <label class="fld" style="border-top:1px solid var(--line)"><span>ほかのスポーツ</span><input name="sport_other" value="${esc(other)}" maxlength="60" placeholder="例：スカッシュ、ラケットボール" aria-label="ほかのスポーツ"></label></div>
@@ -222,9 +291,9 @@ ${find}
 <div class="box"><div class="fld"><div class="seg">${radio('place', { indoor: '屋内', outdoor: '屋外', both: '両方' }, f?.place)}</div></div></div>
 <div class="opts-h">一覧に出す内容</div>
 <div class="box">
-<label class="fld"><span>料金</span><input name="price" value="${esc(f?.price)}" maxlength="100" placeholder="例：1面1時間 4,400円〜" aria-label="料金"></label>
+<label class="fld"><span>料金<small>時間帯ごとに1行ずつ。コートの種類ごとに分けるときは、種類の名前だけの行を入れる</small></span><textarea name="price" rows="${Math.max(4, String(f?.price || '').split('\n').length + 1)}" maxlength="400" placeholder="平日（9:00-17:00）4,400円&#10;平日（17:00-22:00）5,500円&#10;土日祝（9:00-22:00）6,600円" aria-label="料金">${esc(f?.price)}</textarea></label>
 <div class="fld"><span>ラケットの貸し出し</span><div class="seg">${radio('rental', RENTALS, f?.rental)}</div></div>
-<label class="fld rental-fee"><span>貸し出しの料金</span><input name="rental_fee" value="${esc(f?.rental_fee)}" maxlength="50" placeholder="例：1本 500円" aria-label="貸し出しの料金"></label>
+<label class="fld rental-fee"><span>貸し出しの料金</span><input name="rental_fee" value="${esc(f?.rental_fee)}" maxlength="50" placeholder="例：パドル 500円／1時間" aria-label="貸し出しの料金"></label>
 </div>
 <p class="form-err" role="alert" hidden data-form-err></p>
 <div class="submit-row"><a class="btn secondary submit" href="/admin/facilities" style="text-align:center;background:#fff;color:var(--navy);border:1px solid var(--navy)">キャンセル</a><button class="primary submit" type="submit">${editing ? '保存する' : '追加する'}</button></div>

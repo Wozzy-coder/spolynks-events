@@ -438,6 +438,8 @@ const withPay = (env, e) => (e ? { ...e, pay_online: pay.needsPayment(env, e), p
  * 参加者（キャンセル待ちを含む）がいるあいだは消さない。申込みの記録が消え、連絡もできなくなるため。
  * 消したら null、そうでなければ出すページ { html, status } を返す。
  */
+const validLatLng = (lat, lng) => Number.isFinite(lat) && Number.isFinite(lng) && Math.abs(lat) <= 90 && Math.abs(lng) <= 180;
+
 /** 施設の追加・編集フォーム。足りない必須の欄はまとめて知らせる */
 export function parseFacilityForm(f) {
   const s = (k, max) => oneLine(f.get(k) ?? '', max);
@@ -451,10 +453,14 @@ export function parseFacilityForm(f) {
     place: ['indoor', 'outdoor', 'both'].includes(f.get('place')) ? f.get('place') : null,
     address: s('address', 200),
     station: s('station', 100),
-    price: s('price', 100),
+    price: clean(f.get('price') ?? '', 400).split('\n').map((x) => x.trim()).filter(Boolean).join('\n'),
     rental,
     rental_fee: rental === 'paid' ? s('rental_fee', 50) : '',
+    lat: null,
+    lng: null,
   };
+  const lat = Number(f.get('lat')), lng = Number(f.get('lng'));
+  if (String(f.get('lat') ?? '').trim() && String(f.get('lng') ?? '').trim() && validLatLng(lat, lng)) Object.assign(data, { lat, lng });
   const missing = [!data.name && '施設名', !data.url && '予約ページの URL', !data.sports.length && '対象スポーツ'].filter(Boolean);
   if (missing.length) return { data, error: `次の欄を入れてください：${missing.join('・')}` };
   let ok = false;
@@ -910,11 +916,31 @@ async function route(request, env, ctx) {
     if (path === '/admin/reserve' && method === 'GET') {
       const sp = url.searchParams;
       const place = ['indoor', 'outdoor'].includes(sp.get('place')) ? sp.get('place') : '';
-      return html(rv.reserveListPage(await db.listFacilities(env.DB), { q: oneLine(sp.get('q') || '', 60), sport: oneLine(sp.get('sport') || '', 30), place, racket: sp.get('racket') === '1' }), 200, H);
+      const where = oneLine(sp.get('where') || '', 60);
+      const lat = Number(sp.get('lat')), lng = Number(sp.get('lng'));
+      const at = where && sp.get('lat') && sp.get('lng') && validLatLng(lat, lng) ? { lat, lng } : null;
+      return html(
+        rv.reserveListPage(await db.listFacilities(env.DB), { q: oneLine(sp.get('q') || '', 60), where, at, sport: oneLine(sp.get('sport') || '', 30), place, racket: sp.get('racket') === '1', mapsKey: env.GOOGLE_MAPS_API_KEY || '' }),
+        200,
+        H,
+      );
     }
     if (path === '/admin/facilities' && method === 'GET') {
       const flash = { created: '施設を追加しました。', saved: '施設を保存しました。', deleted: '施設を削除しました。' }[url.searchParams.get('flash')] || '';
-      return html(rv.facilityAdminListPage(await db.listFacilities(env.DB), { flash }), 200, H);
+      return html(rv.facilityAdminListPage(await db.listFacilities(env.DB), { flash, mapsKey: env.GOOGLE_MAPS_API_KEY || '' }), 200, H);
+    }
+    // 位置をまとめて設定（画面で Google から探した緯度・経度を受け取る）
+    if (path === '/admin/facilities/locations' && method === 'POST') {
+      const f = await request.formData();
+      const ids = f.getAll('id'), lats = f.getAll('lat'), lngs = f.getAll('lng');
+      let n = 0;
+      for (let i = 0; i < Math.min(ids.length, 200); i++) {
+        const lat = Number(lats[i]), lng = Number(lngs[i]);
+        if (!/^[a-z0-9]{4,20}$/.test(ids[i]) || !validLatLng(lat, lng)) continue;
+        await db.setFacilityLocation(env.DB, ids[i], lat, lng);
+        n++;
+      }
+      return new Response(JSON.stringify({ updated: n }), { headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', ...H } });
     }
     if (path === '/admin/facilities/new' && method === 'GET') return html(rv.facilityForm(null, { mapsKey: env.GOOGLE_MAPS_API_KEY || '' }), 200, H);
     if (path === '/admin/facilities' && method === 'POST') {

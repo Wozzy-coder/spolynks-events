@@ -317,7 +317,7 @@ export async function getImage(db, eventId) {
 }
 
 // ---- 予約できる施設 ----
-export const FACILITY_FIELDS = ['name', 'url', 'sports', 'place', 'address', 'station', 'price', 'rental', 'rental_fee'];
+export const FACILITY_FIELDS = ['name', 'url', 'sports', 'place', 'address', 'station', 'price', 'rental', 'rental_fee', 'lat', 'lng'];
 
 const parseFacility = (f) => {
   if (!f) return f;
@@ -354,4 +354,9 @@ export async function updateFacility(db, id, data) {
 
 export async function deleteFacility(db, id) {
   await db.prepare('DELETE FROM facilities WHERE id = ?').bind(id).run();
+}
+
+/** 位置だけを入れる（主催者の画面で、Google から位置をまとめて設定するとき） */
+export async function setFacilityLocation(db, id, lat, lng) {
+  await db.prepare("UPDATE facilities SET lat = ?, lng = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?").bind(lat, lng, id).run();
 }
