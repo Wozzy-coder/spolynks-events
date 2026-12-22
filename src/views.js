@@ -26,15 +26,15 @@ export function payNote(e, reg = null) {
 }
 
 /** 現地払いを選んだ人へ */
-export const ONSITE_NOTE = '現地払い：当日、会場でお支払いください';
+export const ONSITE_NOTE = '現地払い（現金のみ）：当日、会場でお支払いください';
 
 /** 参加費の欄（イベントのページ・申込み画面）。現地払いも選べるときは、両方の金額を出す */
 function feeHtml(e) {
   if (!e.pay_onsite) return `${esc(yen(e.fee_yen))}<br><span class="muted">${esc(payNote(e))}</span>`;
   if (!e.pay_online) return `${esc(yen(e.onsite_fee_yen))}<br><span class="muted">${esc(ONSITE_NOTE)}</span>`;
-  return `<span class="fees"><span>オンライン決済</span><b>${esc(yen(e.fee_yen))}</b><span>現地払い</span><b>${esc(yen(e.onsite_fee_yen))}</b></span><span class="muted">お申込みのときに、どちらで払うかを選べます${
-    e.approval_required ? '。オンライン決済は、主催者が承認したときに引き落とします' : ''
-  }</span>`;
+  return `<span class="fees"><span>オンライン決済</span><b>${esc(yen(e.fee_yen))}</b><span>現地払い（現金のみ）</span><b>${esc(yen(e.onsite_fee_yen))}</b></span>${
+    e.approval_required ? '<span class="muted">オンライン決済は、主催者が承認したときに引き落とします</span>' : ''
+  }`;
 }
 
 /** 一覧の金額バッジ：オンライン決済の金額。現地払いのみならその金額、どちらもなければ無料 */
@@ -60,7 +60,7 @@ const approvalHtml = (e) => (e.approval_required ? '<dt>参加方法</dt><dd>承
 
 /** キャンセル規定（カード払いのイベントだけ） */
 const policyHtml = (e) =>
-  e.pay_online ? `<dt>キャンセル規定${e.pay_onsite ? '<br>（オンライン決済）' : ''}</dt><dd><ul class="policy">${policyLines(e).map((l) => `<li>${esc(l)}</li>`).join('')}</ul></dd>` : '';
+  e.pay_online ? `<dt class="wide">キャンセル規定${e.pay_onsite ? '<small>（オンライン決済）</small>' : ''}</dt><dd><ul class="policy">${policyLines(e).map((l) => `<li>${esc(l)}</li>`).join('')}</ul></dd>` : '';
 
 const CSS = `
 .policy{margin:0;padding-left:1.2em;font-size:14px}
@@ -102,6 +102,9 @@ a.card:hover{border-color:var(--navy)}
 .badge.ng{background:#fde2e1;color:var(--red)}
 dl.info{display:grid;grid-template-columns:6em 1fr;gap:6px 12px;margin:0}
 dl.info dt{color:var(--gray);font-size:14px}
+dl.info dt.wide{grid-column:1/-1;margin-top:6px}
+dl.info dt.wide+dd{grid-column:1/-1;margin:-4px 0 8px}
+dl.info dt small{font-size:12px;margin-left:4px}
 dl.info dd{margin:0}
 .desc{white-space:pre-wrap}
 form .f{margin:14px 0}
@@ -390,10 +393,10 @@ function payChoiceHtml(e, { full, values = {} }) {
   if (!e.pay_online) return `<p class="muted">${onsiteText}</p>`;
   const onsite = values.pay_method === 'onsite';
   return `<fieldset class="paysel"><legend>お支払い方法</legend>
-<label><input type="radio" name="pay_method" value="card"${onsite ? '' : ' checked'}><span>オンライン決済で払う<small>${full ? 'キャンセル待ちの間はお支払い不要' : '次の画面でカード払い'}</small></span><span class="amt">${esc(yen(e.fee_yen))}</span></label>
-<label><input type="radio" name="pay_method" value="onsite"${onsite ? ' checked' : ''}><span>当日、会場で払う<small>現地払い</small></span><span class="amt">${esc(yen(e.onsite_fee_yen))}</span></label>
+<label><input type="radio" name="pay_method" value="card"${onsite ? '' : ' checked'}><span>オンライン決済で払う${full ? '<small>キャンセル待ちの間はお支払い不要</small>' : ''}</span><span class="amt">${esc(yen(e.fee_yen))}</span></label>
+<label><input type="radio" name="pay_method" value="onsite"${onsite ? ' checked' : ''}><span>現地払い（現金のみ）</span><span class="amt">${esc(yen(e.onsite_fee_yen))}</span></label>
 </fieldset>
-<p class="muted">オンライン決済：${cardText}</p><p class="muted">現地払い：${onsiteText}</p>
+${full ? `<p class="muted">${cardText}</p>` : ''}
 <dl class="info">${policyHtml(e)}</dl>`;
 }
 

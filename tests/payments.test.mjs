@@ -145,9 +145,9 @@ test('有料イベント：申し込むと席を取って Stripe の支払い画
   const page = await (await req(`/e/${paidEvent}`)).text();
   assert.match(page, /カードでお支払いいただきます/);
   assert.match(page, /キャンセル規定/);
-  assert.match(page, /1月14日\(水\) 23:59 まで（開催日の3日前）：全額返金/);
-  assert.match(page, /1月16日\(金\) 23:59 まで（開催日の前日）：50%返金/);
-  assert.match(page, /開催日の当日（1月17日\(土\)）・連絡なしの欠席：返金なし/);
+  assert.match(page, /3日前まで：決済手数料3\.6%を引いて返金/);
+  assert.match(page, /前日まで：決済手数料3\.6%を引いた額の50%を返金/);
+  assert.match(page, /当日・連絡なしの欠席：返金なし/);
   assert.match(await (await req(`/e/${paidEvent}/apply`)).text(), /お支払いへ進む/);
 
   const a = await apply(paidEvent, '支払 一郎', 'pay1@example.com');
@@ -541,7 +541,7 @@ test('現地払い：事前カードと現地払いの両方の金額を見せ�
   const row = await DB.prepare('SELECT onsite_enabled, onsite_fee_yen FROM events WHERE id = ?').bind(ev).first();
   assert.deepEqual([row.onsite_enabled, row.onsite_fee_yen], [1, 3500]);
   const page = await (await req(`/e/${ev}`)).text();
-  assert.match(page, /<span>オンライン決済<\/span><b>3,000円<\/b><span>現地払い<\/span><b>3,500円<\/b>/);
+  assert.match(page, /<span>オンライン決済<\/span><b>3,000円<\/b><span>現地払い（現金のみ）<\/span><b>3,500円<\/b>/);
   const ap = await (await req(`/e/${ev}/apply`)).text();
   assert.match(ap, /<input type="radio" name="pay_method" value="card" checked>[\s\S]*3,000円[\s\S]*<input type="radio" name="pay_method" value="onsite">[\s\S]*3,500円/);
   assert.match(ap, />この内容で申し込む</);
@@ -555,7 +555,7 @@ test('現地払い：事前カードと現地払いの両方の金額を見せ�
   assert.deepEqual([a.status, a.pay_method, a.pay_state, a.amount_yen, a.hold_until], ['confirmed', 'onsite', null, 3500, null]);
   const rp = await (await req(`/r/${a.manage_token}?done=apply`)).text();
   assert.match(rp, /参加が確定しました/);
-  assert.match(rp, /3,500円<br><span class="muted">現地払い：当日、会場でお支払いください<\/span>/);
+  assert.match(rp, /3,500円<br><span class="muted">現地払い（現金のみ）：当日、会場でお支払いください<\/span>/);
   const adm = await (await req(`/admin/events/${ev}`, { headers: { Cookie: cookie } })).text();
   assert.match(adm, /現地払い 3,500円/);
   assert.match(adm, /3,000円（オンライン決済）<br>3,500円（現地払い）/);
@@ -603,6 +603,6 @@ test('現地払いのメール：金額と「当日、会場でお支払いく�
   const { buildMail } = await import('../src/mail.js');
   const e = { id: 'x', title: '会', starts_at: '2099-01-17T13:00', ends_at: null, venue_name: 'コート', fee_yen: 3000, onsite_enabled: 1, onsite_fee_yen: 3500 };
   const m = buildMail('confirmed', e, { name: 'A', pay_method: 'onsite', amount_yen: 3500 }, 'https://x/r/t');
-  assert.match(m.text, /参加費：3,500円（現地払い：当日、会場でお支払いください）/);
+  assert.match(m.text, /参加費：3,500円（現地払い（現金のみ）：当日、会場でお支払いください）/);
   assert.doesNotMatch(m.text, /キャンセル規定/);
 });
