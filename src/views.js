@@ -917,8 +917,8 @@ ${isNew ? '' : `<select class="pill st-${status}" name="status" aria-label="公�
 <label class="opt">${ICON.level}<span class="k">対象レベル</span><select name="level" aria-label="対象レベル">${levelOpts(e?.level || '')}</select></label>
 ${
   host
-    ? `<div class="fee-lock" data-fee-lock><label class="opt">${ICON.yen}<span class="k">参加費</span><input class="opt-n" name="fee_yen" type="number" min="0" step="100" inputmode="numeric" value="0" aria-describedby="stripe-note" data-fee-input><span class="u">円</span></label>${STRIPE_PANEL}</div>`
-    : `<label class="opt">${ICON.yen}<span class="k"><span class="k-one">参加費</span><span class="k-both">オンライン決済</span></span><input class="opt-n" name="fee_yen" type="number" min="0" max="1000000" step="100" inputmode="numeric" placeholder="0" value="${esc(formFee)}" data-fee><span class="u">円</span></label>
+    ? `<div class="fee-lock" data-fee-lock><label class="opt">${ICON.yen}<span class="k">参加費</span><input class="opt-n" name="fee_yen" type="text" inputmode="numeric" maxlength="9" autocomplete="off" value="0" data-num aria-describedby="stripe-note" data-fee-input><span class="u">円</span></label>${STRIPE_PANEL}</div>`
+    : `<label class="opt">${ICON.yen}<span class="k"><span class="k-one">参加費</span><span class="k-both">オンライン決済</span></span><input class="opt-n" name="fee_yen" type="text" inputmode="numeric" maxlength="9" autocomplete="off" placeholder="0" data-num value="${esc(formFee)}" data-fee><span class="u">円</span></label>
 <label class="opt pm" data-paid>${ICON.card}<span class="k">支払い方法</span><select name="pay_mode" aria-label="支払い方法" data-paymode>${[
         ['online', 'オンライン決済のみ'],
         ['both', 'オンライン決済と現地払い'],
@@ -927,7 +927,7 @@ ${
         .join('')}</select></label>
 <label class="opt" data-paid data-onsite-fee>${ICON.yen}<span class="k">現地払い</span><select name="onsite_fee_yen" aria-label="現地払いの参加費" data-onsite-select data-base="${esc(formFee)}">${onsiteFeeOpts(formFee, e?.onsite_enabled ? Number(e.onsite_fee_yen) : formFee)}</select></label>`
 }
-<label class="opt">${ICON.users}<span class="k">定員${REQ}</span><input class="opt-n" name="capacity" aria-label="定員" type="number" min="1" max="500" required inputmode="numeric" value="${v('capacity', 12)}"><span class="u">名</span></label>
+<label class="opt">${ICON.users}<span class="k">定員${REQ}</span><input class="opt-n" name="capacity" aria-label="定員" type="text" required inputmode="numeric" maxlength="5" autocomplete="off" data-num value="${v('capacity', 12)}"><span class="u">名</span></label>
 <label class="opt">${ICON.check}<span class="k">承認制</span><span class="sw"><input type="checkbox" name="approval" value="1"${e?.approval_required ? ' checked' : ''}><span></span></span></label>
 <label class="opt">${ICON.wait}<span class="k">キャンセル待ち</span><span class="sw"><input type="checkbox" name="waitlist" value="1"${e?.waitlist_enabled === 0 ? '' : ' checked'}><span></span></span></label>
 <label class="opt wide">${ICON.stop}<span class="k">申込み締切</span><input name="apply_deadline" type="datetime-local" value="${v('apply_deadline')}"></label>

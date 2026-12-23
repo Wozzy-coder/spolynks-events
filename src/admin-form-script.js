@@ -32,6 +32,18 @@ export const ADMIN_FORM_JS = `(() => {
     rowOf(bad[0]).scrollIntoView({ behavior: 'smooth', block: 'center' });
     bad[0].focus({ preventScroll: true });
   });
+  // 数字の欄（定員・参加費）：全角で入れても半角の数字にする。数字以外（カンマ・「円」など）は取る。
+  // 変換中（日本語入力の確定前）は触らない（触ると「77」のように二重になる）。確定したときに直す
+  const toNum = (el) => {
+    const v = el.value.normalize('NFKC').replace(/[^0-9]/g, '');
+    if (v === el.value) return false;
+    el.value = v;
+    return true;
+  };
+  f.addEventListener('input', (ev) => { if (ev.target.matches && ev.target.matches('[data-num]') && !ev.isComposing) toNum(ev.target); }, true);
+  f.addEventListener('compositionend', (ev) => {
+    if (ev.target.matches && ev.target.matches('[data-num]') && toNum(ev.target)) ev.target.dispatchEvent(new Event('input', { bubbles: true }));
+  });
   f.addEventListener('input', (ev) => { if (ev.target.validity && ev.target.validity.valid) rowOf(ev.target).classList.remove('missing'); });
   f.addEventListener('change', (ev) => { if (ev.target.validity && ev.target.validity.valid) rowOf(ev.target).classList.remove('missing'); });
   // 参加者が作るイベント：参加費は無料だけ。0円から金額を入れた瞬間に Stripe の案内を出し、0円に戻す

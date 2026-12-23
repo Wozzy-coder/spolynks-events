@@ -60,6 +60,12 @@ function rememberHost(request, token, secure) {
 
 /* ---------- 入力の検証 ---------- */
 
+/** 数字の欄（定員・参加費）：全角でも半角でも受け取る。カンマや「円」「名」などは取る。数字がなければ NaN */
+export function toInt(v) {
+  const d = String(v ?? '').normalize('NFKC').replace(/[^0-9]/g, '');
+  return d ? Number.parseInt(d, 10) : Number.NaN;
+}
+
 function parseEventForm(f) {
   const s = (k, max) => oneLine(f.get(k), max);
   const data = {
@@ -71,8 +77,8 @@ function parseEventForm(f) {
     venue_address: s('venue_address', 200),
     venue_url: s('venue_url', 300),
     level: s('level', 40),
-    capacity: Number.parseInt(f.get('capacity'), 10),
-    fee_yen: Number.parseInt(f.get('fee_yen') || '0', 10),
+    capacity: toInt(f.get('capacity')),
+    fee_yen: toInt(f.get('fee_yen') || '0'),
     description: clean(f.get('description'), 4000),
     status: s('status', 20) || 'draft',
     waitlist_enabled: f.get('waitlist_enabled') === '0' ? 0 : 1,
@@ -82,7 +88,7 @@ function parseEventForm(f) {
     approval_required: f.get('approval') === '1' ? 1 : 0,
     // 現地払い。金額はオンライン決済と別に決められる（空欄ならオンライン決済と同じ額）。下の支払い方法で決め直す
     onsite_enabled: f.get('onsite') === '1' ? 1 : 0,
-    onsite_fee_yen: Number.parseInt(f.get('onsite_fee_yen') || f.get('fee_yen') || '0', 10),
+    onsite_fee_yen: toInt(f.get('onsite_fee_yen') || f.get('fee_yen') || '0'),
   };
   // 新しい作成画面：日付＋開始・終了の時刻、場所は1つの欄、キャンセル待ちはスイッチ
   if (f.has('date')) {
