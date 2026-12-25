@@ -1006,3 +1006,15 @@ test('定員・参加費：半角の数字だけ受け取る（全角は入れ�
   assert.equal((await DB.prepare("SELECT COUNT(*) AS n FROM events WHERE title LIKE '全角テスト%'").first()).n, 1);
   await DB.prepare("DELETE FROM events WHERE title LIKE '全角テスト%'").run();
 });
+
+test('内容のテンプレート：主催者の作成画面だけ。会場は「予約する」の施設から選べ、持ち物とキャンセルの文がある', async () => {
+  await postFacility('/admin/facilities', { ...FACILITY, name: 'テンプレ会場', address: '東京都港区1-1', station: '浜松町駅 徒歩約3分' });
+  const h = await (await req('/admin/events/new', { headers: { Cookie: cookie } })).text();
+  assert.match(h, /data-tpl-open>テンプレートから作る</);
+  const fac = JSON.parse(h.match(/data-facilities="([^"]*)"/)[1].replace(/&quot;/g, '"').replace(/&amp;/g, '&'));
+  assert.deepEqual(fac.find((f) => f.name === 'テンプレ会場'), { name: 'テンプレ会場', address: '東京都港区1-1', station: '浜松町駅 徒歩約3分' });
+  for (const t of ['動きやすい服装', '室内用シューズ', '飲み物、タオル', 'パドル（レンタル有料）', 'パドル（レンタル無料）']) assert.match(h, new RegExp(`value="${t.replace(/[()（）]/g, '.')}" data-tpl-item`));
+  assert.match(h, /InstagramのDM（@spolynks）までお願いします。/);
+  assert.doesNotMatch(h, /株式会社/);
+  await DB.prepare('DELETE FROM facilities').run();
+});

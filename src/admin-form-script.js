@@ -239,6 +239,70 @@ export const ADMIN_FORM_JS = `(() => {
     };
     fee.addEventListener('input', rebuild);
   }
+  // 内容のテンプレート：会場（「予約する」の施設）・対象・持ち物を選ぶと、日時・定員・参加費はこのページの欄から入れて文にする
+  const tpl = q('[data-tpl]');
+  if (tpl) {
+    const fac = JSON.parse(tpl.dataset.facilities || '[]');
+    const desc = q('[data-desc]'), venue = tpl.querySelector('[data-tpl-venue]'), vinfo = tpl.querySelector('[data-tpl-venue-info]');
+    const level = tpl.querySelector('[data-tpl-level]'), out = tpl.querySelector('[data-tpl-out]');
+    const WD = ['日', '月', '火', '水', '木', '金', '土'];
+    const val = (sel) => { const el = q(sel); return el ? el.value.trim() : ''; };
+    const when = () => {
+      const d = val('[name=date]');
+      const m = /^(\\d{4})-(\\d{2})-(\\d{2})$/.exec(d);
+      const day = m ? m[1] + '年' + Number(m[2]) + '月' + Number(m[3]) + '日（' + WD[new Date(Date.UTC(+m[1], +m[2] - 1, +m[3])).getUTCDay()] + '）' : '○○○○年○月○日（○）';
+      const st = val('[name=start_time]'), en = val('[name=end_time]');
+      return day + (st || '○○:○○') + '〜' + en;
+    };
+    const feeText = () => {
+      const fee = q('[name=fee_yen]') ? numOf(q('[name=fee_yen]')) : 0;
+      if (!(fee > 0)) return '無料';
+      const both = val('[name=pay_mode]') === 'both' && Number(val('[name=onsite_fee_yen]')) > fee;
+      return fee.toLocaleString('ja-JP') + '円' + (both ? '〜' : '');
+    };
+    const build = () => {
+      const f = fac[venue.value];
+      const name = f ? f.name : val('[name=location]');
+      const addr = f ? f.address : val('[name=location_address]');
+      const station = f ? f.station : '';
+      const cap = q('[name=capacity]') ? numOf(q('[name=capacity]')) : 0;
+      const items = [...tpl.querySelectorAll('[data-tpl-item]:checked')].map((x) => '・' + x.value);
+      const lines = ['■ 開催概要', '日時：' + when(), '会場：' + (name || '○○')];
+      if (addr) lines.push('住所：' + addr);
+      if (station) lines.push('最寄駅：' + station);
+      if (level.value) lines.push('対象：' + level.value);
+      lines.push('定員：' + (cap > 0 ? cap : '○') + '名', '参加費：' + feeText());
+      if (items.length) lines.push('', '■ 持ち物', ...items);
+      lines.push('', '■ キャンセルについて', tpl.dataset.cancel);
+      return lines.join('\\n');
+    };
+    const refresh = () => {
+      const f = fac[venue.value];
+      vinfo.hidden = !f;
+      if (f) vinfo.textContent = [f.address && '住所：' + f.address, f.station && '最寄駅：' + f.station].filter(Boolean).join('\\n') || '住所・最寄駅は登録されていません';
+      out.value = build();
+    };
+    tpl.addEventListener('change', refresh);
+    q('[data-tpl-open]').addEventListener('click', () => {
+      // 場所の欄が登録した施設と同じ名前なら、その施設を選んでおく。対象は「対象レベル」の欄にそろえる
+      const i = fac.findIndex((x) => x.name === val('[name=location]'));
+      if (i >= 0) venue.value = String(i);
+      level.value = val('[name=level]');
+      refresh();
+      tpl.showModal();
+    });
+    tpl.querySelectorAll('[data-tpl-close]').forEach((b) => b.addEventListener('click', () => tpl.close()));
+    tpl.addEventListener('click', (ev) => { if (ev.target === tpl) tpl.close(); });
+    tpl.querySelector('[data-tpl-apply]').addEventListener('click', () => {
+      const text = build();
+      if (desc.value.trim() && desc.value.trim() !== text && !confirm('今の内容をテンプレートの文で置きかえますか？')) return;
+      desc.value = text;
+      desc.dispatchEvent(new Event('input', { bubbles: true }));
+      const lv = q('[name=level]');
+      if (lv && level.value) { lv.value = level.value; lv.dispatchEvent(new Event('change', { bubbles: true })); }
+      tpl.close();
+    });
+  }
   const pill = q('[data-pill]');
   if (pill) pill.addEventListener('change', () => { pill.className = 'pill st-' + pill.value; });
   const st = q('[name=start_time]'), en = q('[name=end_time]');

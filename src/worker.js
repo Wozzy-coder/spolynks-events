@@ -878,13 +878,13 @@ async function route(request, env, ctx) {
       const flash = { deleted: 'イベントを削除しました。' }[url.searchParams.get('flash')] || '';
       return html(v.adminListPage(await db.listAllEvents(env.DB), { flash }), 200, H);
     }
-    if (path === '/admin/events/new' && method === 'GET') return html(v.adminEventForm(null, { mapsKey: env.GOOGLE_MAPS_API_KEY || '' }), 200, H);
+    if (path === '/admin/events/new' && method === 'GET') return html(v.adminEventForm(null, { mapsKey: env.GOOGLE_MAPS_API_KEY || '', facilities: await db.listFacilities(env.DB) }), 200, H);
     if (path === '/admin/events' && method === 'POST') {
       const f = await request.formData();
       const { data, error } = parseEventForm(f);
       const img = await readImage(f);
       const err = error || img.error || (data.starts_at <= nowJst() ? PAST_START : '');
-      if (err) return html(v.adminEventForm(data, { error: err, mapsKey: env.GOOGLE_MAPS_API_KEY || '' }), 400, H);
+      if (err) return html(v.adminEventForm(data, { error: err, mapsKey: env.GOOGLE_MAPS_API_KEY || '', facilities: await db.listFacilities(env.DB) }), 400, H);
       const id = await db.createEvent(env.DB, data);
       if (img.bytes) await db.saveImage(env.DB, id, img.type, img.bytes);
       return redirect(`/admin/events/${id}?flash=created`);
@@ -899,7 +899,7 @@ async function route(request, env, ctx) {
       }
       if (method === 'POST') {
         const r = await saveEventForm(env, ctx, base, e, await request.formData());
-        if (r.error) return html(v.adminEventForm(r.data, { error: r.error, mapsKey: env.GOOGLE_MAPS_API_KEY || '' }), 400, H);
+        if (r.error) return html(v.adminEventForm(r.data, { error: r.error, mapsKey: env.GOOGLE_MAPS_API_KEY || '', facilities: await db.listFacilities(env.DB) }), 400, H);
         return redirect(`/admin/events/${e.id}?flash=saved`);
       }
     }
@@ -912,7 +912,7 @@ async function route(request, env, ctx) {
     }
     if ((m = path.match(/^\/admin\/events\/([a-z0-9]{4,20})\/edit$/)) && method === 'GET') {
       const e = await db.getEvent(env.DB, m[1]);
-      return e ? html(v.adminEventForm(e, { mapsKey: env.GOOGLE_MAPS_API_KEY || '' }), 200, H) : notFound();
+      return e ? html(v.adminEventForm(e, { mapsKey: env.GOOGLE_MAPS_API_KEY || '', facilities: await db.listFacilities(env.DB) }), 200, H) : notFound();
     }
     if ((m = path.match(/^\/admin\/events\/([a-z0-9]{4,20})\/registrations\.csv$/)) && method === 'GET') {
       const e = await db.getEvent(env.DB, m[1]);

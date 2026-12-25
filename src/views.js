@@ -654,6 +654,25 @@ export const FORM_CSS = `
 .desc-box{display:flex;gap:12px;padding:14px 16px;align-items:flex-start}
 .desc-box textarea{border:0;padding:0;min-height:110px;resize:vertical;background:transparent}
 .desc-box textarea:focus{outline:none}
+.tpl-open{display:flex;justify-content:flex-end;margin:8px 2px 0}
+.tpl{margin:auto;width:min(560px,calc(100% - 24px));max-height:min(88vh,760px);border:0;border-radius:18px;padding:0;background:#fff;color:var(--navy);font-weight:400;display:none}
+.tpl[open]{display:flex;flex-direction:column}
+.tpl::backdrop{background:rgba(11,37,64,.45)}
+.tpl-h{display:flex;align-items:center;justify-content:space-between;padding:16px 20px 10px;font-size:17px;font-weight:800}
+.tpl-b{overflow:auto;padding:0 20px 12px}
+.tpl-sec{font-size:13px;font-weight:800;color:var(--gray);margin:14px 0 6px}
+.tpl-f{display:block;margin:0 0 10px;font-weight:700;font-size:13px}
+.tpl-f select{margin-top:4px}
+.tpl-info{font-size:13px;color:var(--gray);margin:4px 0 0;white-space:pre-line}
+.tpl-items{display:flex;flex-wrap:wrap;gap:8px}
+.tpl-items label{position:relative;display:inline-flex;margin:0;padding:8px 14px;border:1.5px solid var(--line);border-radius:999px;font-size:14px;font-weight:700;cursor:pointer;background:#fff}
+.tpl-items input{position:absolute;left:0;top:0;width:1px;height:1px;opacity:0}
+.tpl-items label:has(:checked){background:var(--navy);border-color:var(--navy);color:#fff}
+.tpl-items label:has(:focus-visible){outline:2px solid var(--navy);outline-offset:2px}
+.tpl-pre{width:100%;min-height:220px;font-size:14px;line-height:1.6;background:#f7f9fb;border:1px solid var(--line);border-radius:12px;padding:12px;white-space:pre-wrap;resize:vertical}
+.tpl-note{font-size:12px;color:var(--gray);margin:6px 0 0}
+.tpl-foot{display:flex;gap:10px;padding:12px 20px calc(14px + env(safe-area-inset-bottom));border-top:1px solid var(--line)}
+.tpl-foot button{flex:1}
 .opts-h{font-size:13px;color:var(--gray);font-weight:700;margin:22px 4px 6px;display:flex;flex-wrap:wrap;align-items:center;gap:8px}
 .help-btn{width:20px;height:20px;padding:0;border-radius:50%;border:1.5px solid var(--gray);background:transparent;color:var(--gray);font-size:12px;font-weight:800;line-height:17px;text-align:center}
 .help-btn:hover{border-color:var(--navy);color:var(--navy)}
@@ -798,6 +817,35 @@ export function onsiteFeeOpts(fee, cur) {
 
 /** 対象レベルの選択肢（先頭は「指定なし」＝空） */
 const LEVELS = ['指定なし', '初めての方', '初心者〜中級者', '中級者以上', 'どなたでも'];
+
+/** 内容のテンプレートの持ち物（複数選べる） */
+export const TEMPLATE_ITEMS = ['動きやすい服装', '室内用シューズ', '飲み物、タオル', 'パドル（レンタル有料）', 'パドル（レンタル無料）'];
+/** 内容のテンプレートの「キャンセルについて」 */
+export const TEMPLATE_CANCEL = '当日の遅刻・欠席など緊急のご連絡は、InstagramのDM（@spolynks）までお願いします。';
+
+/** 内容のテンプレート（主催者の作成画面だけ）。会場は「予約する」の施設から選ぶ。日時・定員・参加費・対象はフォームの値を使う */
+function descTemplate(facilities) {
+  const fac = facilities.map((f) => ({ name: f.name, address: f.address || '', station: f.station || '' }));
+  return `<div class="tpl-open"><button type="button" class="small" data-tpl-open>テンプレートから作る</button></div>
+<dialog class="tpl" aria-label="内容のテンプレート" data-tpl data-facilities="${esc(JSON.stringify(fac))}" data-cancel="${esc(TEMPLATE_CANCEL)}">
+<div class="tpl-h">内容のテンプレート<button type="button" class="small" data-tpl-close>閉じる</button></div>
+<div class="tpl-b">
+<div class="tpl-sec">■ 開催概要</div>
+<label class="tpl-f">会場<select data-tpl-venue><option value="">${fac.length ? '選んでください（場所の欄を使う）' : '施設が登録されていません（場所の欄を使う）'}</option>${fac.map((f, i) => `<option value="${i}">${esc(f.name)}</option>`).join('')}</select></label>
+<p class="tpl-info" data-tpl-venue-info hidden></p>
+<label class="tpl-f">対象<select data-tpl-level><option value="">指定なし（書かない）</option>${LEVELS.slice(1).map((l) => `<option>${esc(l)}</option>`).join('')}</select></label>
+<p class="tpl-info">日時・定員・参加費は、このページの欄の内容が入ります。</p>
+<div class="tpl-sec">■ 持ち物（いくつでも）</div>
+<div class="tpl-items">${TEMPLATE_ITEMS.map((t) => `<label><input type="checkbox" value="${esc(t)}" data-tpl-item><span>${esc(t)}</span></label>`).join('')}</div>
+<div class="tpl-sec">■ キャンセルについて</div>
+<p class="tpl-info">${esc(TEMPLATE_CANCEL)}</p>
+<div class="tpl-sec">できあがり</div>
+<textarea class="tpl-pre" readonly aria-label="できあがり" data-tpl-out></textarea>
+<p class="tpl-note">「内容に入れる」を押したあとも、内容の欄で自由に直せます。</p>
+</div>
+<div class="tpl-foot"><button type="button" class="secondary" data-tpl-close>キャンセル</button><button type="button" data-tpl-apply>内容に入れる</button></div>
+</dialog>`;
+}
 function levelOpts(cur) {
   const list = LEVELS.slice(1);
   if (cur && !list.includes(cur)) list.push(cur); // 前に自由入力した値は残す
@@ -852,7 +900,7 @@ const STRIPE_PANEL = `<div class="stripe" id="stripe-note">
  * イベントの作成・編集画面。主催者画面と、参加者が作るイベント（host）で共通。
  * host: { turnstileSiteKey }（参加者の新規作成）/ { token }（作った人の管理画面）
  */
-export function adminEventForm(e, { error = '', mapsKey = '', host = null } = {}) {
+export function adminEventForm(e, { error = '', mapsKey = '', host = null, facilities = [] } = {}) {
   const isNew = !e?.id;
   const t = host?.token ? esc(host.token) : '';
   const P = host
@@ -908,7 +956,8 @@ ${isNew ? '' : `<select class="pill st-${status}" name="status" aria-label="公�
 <div class="links"><a class="chip" target="_blank" rel="noopener" href="${esc(links.google)}" data-map-google>Googleマップで確認</a><a class="chip" target="_blank" rel="noopener" href="${esc(links.apple)}" data-map-apple>Appleマップで確認</a></div>
 </div></div>
 
-<div class="box desc-box">${ICON.text}<textarea name="description" maxlength="4000" placeholder="説明を追加（内容・持ち物・集合場所など）" aria-label="説明">${v('description')}</textarea></div>
+<div class="box desc-box">${ICON.text}<textarea name="description" maxlength="4000" placeholder="説明を追加（内容・持ち物・集合場所など）" aria-label="説明" data-desc>${v('description')}</textarea></div>
+${host ? '' : descTemplate(facilities)}
 
 <div class="opts-h">設定${settingsHelp(host)}</div>
 <div class="box"${formFee > 0 ? '' : ' data-free'}>
