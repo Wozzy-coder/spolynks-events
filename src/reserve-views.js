@@ -387,7 +387,7 @@ export function bookingForm(b, { facilities = [], events = [], error = '' } = {}
 ${error ? `<div class="notice err" role="alert">${esc(error)}</div>` : ''}
 <div class="opts-h">イベント</div>
 <div class="box">
-<label class="fld"><span>使うイベント<small>先に選ぶと、日付・時間・施設（場所が登録した施設と同じとき）が入ります</small></span><select name="event_id" aria-label="使うイベント">${evOpts}</select></label>
+<label class="fld"><span>使うイベント<small>先に選ぶと、日付・時間と、場所に近い名前の施設が入ります</small></span><select name="event_id" aria-label="使うイベント">${evOpts}</select></label>
 </div>
 <div class="opts-h">コート</div>
 <div class="box">

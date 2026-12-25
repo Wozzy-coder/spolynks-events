@@ -45,3 +45,19 @@ test('金額：時間帯をまたぐ・面数・土日祝・祝日・時間帯�
   // 東京タワー：8,400円の1時間15分 = 10,500円
   assert.equal(calcCourt('平日（10:00-18:00）8,400円', { date: '2027-01-15', start: '10:00', end: '11:15' }).amount, 10500);
 });
+
+test('イベントの場所から施設を選ぶ：名前が少し違っても近いものを選ぶ。似ていなければ選ばない', async () => {
+  const { matchFacility } = await import('../src/court-price.js');
+  const F = ['ピックルボールワン銀座新橋', 'PICKLEBALL PARK TOYOSU', 'Pickle Parks Court 大手町', 'pickle9 ピックルコート 青山パークナイン店', 'Sansanピックルボールコート池袋', '東京タワーピックルボールコート', 'ネオンピックルボールコート渋谷'].map((name) => ({ name }));
+  assert.equal(matchFacility('東京タワーフットタウン', F)?.name, '東京タワーピックルボールコート');
+  assert.equal(matchFacility('pickle9(ピックルナイン)インドアピックルボール専用コート', F)?.name, 'pickle9 ピックルコート 青山パークナイン店');
+  assert.equal(matchFacility('ネオンピックルボールコート渋谷', F)?.name, 'ネオンピックルボールコート渋谷');
+  assert.equal(matchFacility('有明URBAN SPORTS PARK', F), null);
+  assert.equal(matchFacility('どこかのピックルボールコート', F), null);
+  assert.equal(matchFacility('', F), null);
+});
+
+test('画面のスクリプト：公開のときに足される __name があっても動く（埋めこんだ関数が使えなくならない）', async () => {
+  const { RESERVE_JS } = await import('../src/reserve-script.js');
+  assert.match(RESERVE_JS, /var __name = \(fn\) => fn;[\s\S]*function calcCourt/);
+});

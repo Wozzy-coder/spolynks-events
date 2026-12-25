@@ -4,7 +4,7 @@ import * as db from './db.js';
 import * as pay from './stripe.js';
 import * as v from './views.js';
 import * as rv from './reserve-views.js';
-import { parsePrice } from './court-price.js';
+import { parsePrice, matchFacility } from './court-price.js';
 import { sendMail } from './mail.js';
 import { serveStatic } from './static.js';
 import { EMAIL_RE, normEmail, clean, oneLine, nowJst, isLocalDateTime, safeEqual, hmac, getCookie, csvCell } from './util.js';
@@ -1021,7 +1021,7 @@ async function route(request, env, ctx) {
         // 「予約する」の施設から来たら施設を、イベントの画面から来たらイベントと日付・時間を入れておく
         const fid = url.searchParams.get('facility') || '', eid = url.searchParams.get('event') || '';
         const ev = opts.events.find((x) => x.id === eid);
-        const fac = opts.facilities.find((x) => x.id === fid) || (ev && opts.facilities.find((x) => x.name === ev.venue_name));
+        const fac = opts.facilities.find((x) => x.id === fid) || (ev && matchFacility(ev.venue_name, opts.facilities));
         const pre = { ...(fac ? { facility_id: fac.id } : {}), ...(ev ? { event_id: ev.id, date: ev.starts_at.slice(0, 10), start_time: ev.starts_at.slice(11, 16), end_time: (ev.ends_at || '').slice(11, 16) } : {}) };
         return html(rv.bookingForm(Object.keys(pre).length ? pre : null, opts), 200, H);
       }

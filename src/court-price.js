@@ -86,3 +86,29 @@ export function calcCourt(price, { date, start, end, type, courts }) {
   const n = Math.min(20, Math.max(1, Math.floor(Number(courts) || 1)));
   return { amount: Math.round(total) * n, kind, type: g.type, courts: n, parts: parts.map((x) => ({ label: x.band.label, from: x.from, to: x.to, yen: x.band.yen })) };
 }
+
+/** イベントの場所の名前に近い施設を選ぶ。よくある言葉（ピックルボール・コートなど）を除いて、
+    5文字以上同じ部分がつづく施設のうち、いちばん長く同じものを1つ（同じ長さが2つ以上なら選ばない） */
+export function matchFacility(venue, facilities) {
+  const norm = (s) => String(s || '').normalize('NFKC').toLowerCase()
+    .replace(/pickleball|ピックルボール|インドア|アウトドア|専用|コート|court|[\s()（）・\-‐.,、。]/g, '');
+  const common = (a, b) => {
+    let best = 0;
+    for (let i = 0; i < a.length; i++) for (let j = 0; j < b.length; j++) {
+      let k = 0;
+      while (i + k < a.length && j + k < b.length && a[i + k] === b[j + k]) k++;
+      if (k > best) best = k;
+    }
+    return best;
+  };
+  const v = norm(venue);
+  if (!v) return null;
+  const exact = facilities.find((f) => f.name === venue);
+  if (exact) return exact;
+  let best = null, len = 0, tie = false;
+  for (const f of facilities) {
+    const n = common(v, norm(f.name));
+    if (n > len) { best = f; len = n; tie = false; } else if (n === len) tie = true;
+  }
+  return len >= 5 && !tie ? best : null;
+}

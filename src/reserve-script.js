@@ -1,7 +1,7 @@
 // 「予約する」の画面の小さな動き：住所を押したら地図アプリを選ぶシートを出す。施設の追加で Google から施設名・住所・最寄駅を入れる。
 // JS がなくても使える（住所は Googleマップを開くリンク、施設は手で入れる）。
 
-import { jpHolidays, dayKind, labelFits, parsePrice, calcCourt } from './court-price.js';
+import { jpHolidays, dayKind, labelFits, parsePrice, calcCourt, matchFacility } from './court-price.js';
 
 /** 近くを探すときの距離（km） */
 export const NEAR_KM = 10;
@@ -211,11 +211,14 @@ export const RESERVE_JS = `(() => {
   }
 
   // ---- コートの予約の記録：使うイベントを選ぶと日付・時間・施設を入れる。金額は施設の料金と時間・面数から計算して入れる ----
+  // 下の関数はサーバーの関数の中身をそのまま埋めこむ。公開のときの組み立て（wrangler）が関数に __name(...) を足すので、ここで何もしないものを用意する
+  var __name = (fn) => fn;
   ${jpHolidays.toString()}
   ${dayKind.toString()}
   ${labelFits.toString()}
   ${parsePrice.toString()}
   ${calcCourt.toString()}
+  ${matchFacility.toString()}
   const bf = document.getElementById('booking-form');
   if (bf) {
     const fac = JSON.parse(bf.dataset.facilities || '[]');
@@ -243,7 +246,7 @@ export const RESERVE_JS = `(() => {
     };
     const show = () => {
       use.hidden = true;
-      if (!last) { hint.hidden = true; return; }
+      if (!last) { hint.hidden = false; hint.classList.remove('err'); hint.textContent = $('facility').value === 'other' ? '登録にない施設は、金額を入れてください' : '施設を選ぶと金額を計算します'; return; }
       hint.hidden = false;
       hint.classList.toggle('err', !!last.error);
       // 計算できないとき、自動で入れた金額は消す（前の計算のままにしない）
@@ -268,7 +271,7 @@ export const RESERVE_JS = `(() => {
       if (o.dataset.date) $('date').value = o.dataset.date;
       if (o.dataset.start) setSel($('start_time'), o.dataset.start);
       setSel($('end_time'), o.dataset.end || '');
-      const f = fac.find((x) => x.name === o.dataset.venue);
+      const f = matchFacility(o.dataset.venue, fac);
       if (f) { $('facility').value = f.id; fillTypes(); }
       calc();
     });
