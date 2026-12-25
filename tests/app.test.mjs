@@ -541,7 +541,7 @@ test('参加者がイベントを作る：参加費は無料だけ、Stripe の�
   assert.match(top, /<a href="\/new">イベントを作る<\/a>/);
   const form = await (await req('/new')).text();
   assert.match(form, /action="\/new"/);
-  assert.match(form, /name="fee_yen" type="text" inputmode="numeric" maxlength="9" autocomplete="off" value="0" data-num aria-describedby="stripe-note" data-fee-input>/);
+  assert.match(form, /name="fee_yen" type="text" inputmode="numeric" pattern="\[0-9\]\*" maxlength="7" autocomplete="off" value="0" data-num aria-describedby="stripe-note" data-fee-input>/);
   assert.match(form, /参加費を受け取るには、Stripe アカウントが必要です/);
   assert.match(form, /Stripe アカウントをつなぐと、参加費をオンラインで受け取れるようになります。売上は、あなたの銀行口座に自動で振り込まれます。/);
   assert.match(form, /data-stripe>Stripe アカウントを作成<\/button><button type="button" data-stripe>既存のアカウントと接続<\/button>/);
@@ -592,7 +592,7 @@ test('参加者が作ったイベントの管理：編集（無料のまま）�
   assert.match(await (await req(`/m/${token}/delete`)).text(), /このイベントを削除しますか？/);
   assert.equal((await post(`/m/${token}/delete`, {})).status, 200);
   assert.ok(await DB.prepare('SELECT 1 FROM events WHERE id = ?').bind(id).first());
-  assert.match(edit, /name="fee_yen" type="text" inputmode="numeric" maxlength="9" autocomplete="off" value="0" data-num aria-describedby="stripe-note" data-fee-input>/);
+  assert.match(edit, /name="fee_yen" type="text" inputmode="numeric" pattern="\[0-9\]\*" maxlength="7" autocomplete="off" value="0" data-num aria-describedby="stripe-note" data-fee-input>/);
   assert.doesNotMatch(edit, /name="host_email"/);
   const s = await post(`/m/${token}`, { ...HOST_EVENT, title: '管理テスト（改）', fee_yen: '3000' });
   assert.equal(s.status, 303);
@@ -992,16 +992,17 @@ test('予約する：料金は時間帯ごとに1行ずつ出す（金額のな�
   await DB.prepare('DELETE FROM facilities').run();
 });
 
-test('定員・参加費：全角の数字やカンマで入れても半角の数字で保存する。欄は日本語入力で二重にならない文字の欄', async () => {
-  const r = await adminPost('/admin/events', { ...EVENT, title: '全角テスト', capacity: '７', fee_yen: '３，０００円' });
+test('定員・参加費：半角の数字だけ受け取る（全角は入れない）。欄は日本語入力で二重にならない文字の欄', async () => {
+  const r = await adminPost('/admin/events', { ...EVENT, title: '全角テスト', capacity: ' 7 ', fee_yen: '3000' });
   assert.equal(r.status, 303);
   const id = r.headers.get('Location').match(/\/admin\/events\/([a-z0-9]+)/)[1];
   const row = await DB.prepare('SELECT capacity, fee_yen FROM events WHERE id = ?').bind(id).first();
   assert.deepEqual([row.capacity, row.fee_yen], [7, 3000]);
   const edit = await (await req(`/admin/events/${id}/edit`, { headers: { Cookie: cookie } })).text();
-  assert.match(edit, /name="capacity"[^>]* type="text"[^>]* inputmode="numeric"[^>]* data-num value="7"/);
+  assert.match(edit, /name="capacity"[^>]* type="text"[^>]* inputmode="numeric" pattern="\[0-9\]\*"[^>]* data-num value="7"/);
   assert.doesNotMatch(edit, /type="number"/);
-  const bad = await adminPost('/admin/events', { ...EVENT, title: '全角テスト2', capacity: 'なな' });
-  assert.match(await bad.text(), /次の欄を入れてください|定員は1〜500で入れてください/);
+  assert.match(await (await adminPost('/admin/events', { ...EVENT, title: '全角テスト2', capacity: '７' })).text(), /定員は1〜500の半角の数字で入れてください/);
+  assert.match(await (await adminPost('/admin/events', { ...EVENT, title: '全角テスト3', fee_yen: '３０００' })).text(), /参加費は半角の数字で入れてください/);
+  assert.equal((await DB.prepare("SELECT COUNT(*) AS n FROM events WHERE title LIKE '全角テスト%'").first()).n, 1);
   await DB.prepare("DELETE FROM events WHERE title LIKE '全角テスト%'").run();
 });

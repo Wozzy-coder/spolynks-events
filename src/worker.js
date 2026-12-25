@@ -60,10 +60,10 @@ function rememberHost(request, token, secure) {
 
 /* ---------- 入力の検証 ---------- */
 
-/** 数字の欄（定員・参加費）：全角でも半角でも受け取る。カンマや「円」「名」などは取る。数字がなければ NaN */
+/** 数字の欄（定員・参加費）：半角の数字だけ受け取る（前後の空白は取る）。ほかは NaN */
 export function toInt(v) {
-  const d = String(v ?? '').normalize('NFKC').replace(/[^0-9]/g, '');
-  return d ? Number.parseInt(d, 10) : Number.NaN;
+  const d = String(v ?? '').trim();
+  return /^[0-9]{1,9}$/.test(d) ? Number.parseInt(d, 10) : Number.NaN;
 }
 
 function parseEventForm(f) {
@@ -121,8 +121,8 @@ function parseEventForm(f) {
   else if (data.ends_at && (!isLocalDateTime(data.ends_at) || data.ends_at <= data.starts_at)) error = '終了は開始より後にしてください。';
   else if (data.apply_deadline && (!isLocalDateTime(data.apply_deadline) || data.apply_deadline > data.starts_at)) error = '申込み締切は開始より前にしてください。';
   else if (!data.venue_name) error = '場所を入れてください。';
-  else if (!Number.isInteger(data.capacity) || data.capacity < 1 || data.capacity > 500) error = '定員は1〜500で入れてください。';
-  else if (!Number.isInteger(data.fee_yen) || data.fee_yen < 0) error = '参加費は0以上の数で入れてください。';
+  else if (!Number.isInteger(data.capacity) || data.capacity < 1 || data.capacity > 500) error = '定員は1〜500の半角の数字で入れてください。';
+  else if (!Number.isInteger(data.fee_yen) || data.fee_yen < 0) error = '参加費は半角の数字で入れてください。';
   else if (data.onsite_enabled && (!Number.isInteger(data.onsite_fee_yen) || data.onsite_fee_yen < data.fee_yen || data.onsite_fee_yen > data.fee_yen + pay.ONSITE_MAX_EXTRA))
     error = `現地払いの参加費は、オンライン決済と同じ金額から${pay.ONSITE_MAX_EXTRA}円高いまでの範囲で入れてください（${data.fee_yen.toLocaleString('ja-JP')}〜${(data.fee_yen + pay.ONSITE_MAX_EXTRA).toLocaleString('ja-JP')}円）。`;
   else if (!['draft', 'open', 'closed', 'cancelled'].includes(data.status)) error = '状態が正しくありません。';

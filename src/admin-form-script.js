@@ -9,13 +9,15 @@ const hash = (s) => {
 };
 
 export const ADMIN_FORM_JS = `(() => {
-  const numOf = (el) => Number(String(el.value).normalize('NFKC').replace(/[^0-9]/g, '')) || 0;
+  const numOf = (el) => Number(String(el.value).replace(/[^0-9]/g, '')) || 0;
   const f = document.getElementById('event-form');
   if (!f) return;
   const q = (s) => f.querySelector(s);
   // 入力の順番は自由。欄で Enter を押しても送信しない（スマホのキーボードの「開く」「改行」も）。キーボードを閉じるだけ
   f.addEventListener('keydown', (ev) => {
     const el = ev.target;
+    // 日本語入力の「確定」の Enter は除く（ここでキーボードを閉じると、確定の文字がもう一度入って「11」になる）
+    if (ev.isComposing || ev.keyCode === 229) return;
     if (ev.key === 'Enter' && el.tagName === 'INPUT' && !['submit', 'button', 'checkbox', 'radio', 'file'].includes(el.type) && !ev.defaultPrevented) { ev.preventDefault(); el.blur(); }
   });
   // 保存のとき、足りない必須の欄をまとめて赤くして知らせる（ブラウザが1つずつ止めるのはやめる。サーバーでも確かめる）
@@ -33,18 +35,35 @@ export const ADMIN_FORM_JS = `(() => {
     rowOf(bad[0]).scrollIntoView({ behavior: 'smooth', block: 'center' });
     bad[0].focus({ preventScroll: true });
   });
-  // 数字の欄（定員・参加費）：全角で入れても半角の数字にする。数字以外（カンマ・「円」など）は取る。
-  // 入力中は一切書きかえない（iPhone の日本語入力は、入力中に書きかえると確定の文字がもう一度入って「11」「2222」になる）。
-  // 欄を離れたときと、保存のときに直す。金額の計算は全角のままでも読めるようにする（numOf）
+  // 数字の欄（定員・参加費）：半角の数字だけ。全角の数字やほかの文字は入らない（取りのぞいて、半角で入れるよう知らせる）。
+  // 日本語入力の変換中は触らない。確定が終わってから（次の順番で）取りのぞく
   const isNum = (el) => el && el.matches && el.matches('[data-num]');
-  const toNum = (el) => {
-    const v = el.value.normalize('NFKC').replace(/[^0-9]/g, '');
+  const note = (el, on) => {
+    const row = el.closest('.opt');
+    let m = row && row.nextElementSibling && row.nextElementSibling.matches('[data-num-msg]') ? row.nextElementSibling : null;
+    if (on && !m && row) { m = document.createElement('p'); m.className = 'num-msg'; m.setAttribute('data-num-msg', ''); m.textContent = '数字は半角で入れてください'; row.after(m); }
+    if (m) m.hidden = !on;
+  };
+  const onlyHalf = (el) => {
+    const v = el.value.replace(/[^0-9]/g, '');
     if (v === el.value) return false;
     el.value = v;
+    note(el, true);
     return true;
   };
-  f.addEventListener('focusout', (ev) => { if (isNum(ev.target) && toNum(ev.target)) ev.target.dispatchEvent(new Event('input', { bubbles: true })); });
-  f.addEventListener('submit', () => f.querySelectorAll('[data-num]').forEach(toNum), true);
+  let composing = false;
+  f.addEventListener('compositionstart', (ev) => { if (isNum(ev.target)) composing = true; });
+  f.addEventListener('compositionend', (ev) => {
+    const el = ev.target;
+    if (!isNum(el)) return;
+    setTimeout(() => { composing = false; if (onlyHalf(el)) el.dispatchEvent(new Event('input', { bubbles: true })); }, 0);
+  });
+  f.addEventListener('input', (ev) => {
+    const el = ev.target;
+    if (!isNum(el) || ev.isComposing || composing) return;
+    if (!onlyHalf(el) && /^[0-9]+$/.test(el.value)) note(el, false);
+  }, true);
+  f.addEventListener('submit', () => f.querySelectorAll('[data-num]').forEach(onlyHalf), true);
   f.addEventListener('input', (ev) => { if (ev.target.validity && ev.target.validity.valid) rowOf(ev.target).classList.remove('missing'); });
   f.addEventListener('change', (ev) => { if (ev.target.validity && ev.target.validity.valid) rowOf(ev.target).classList.remove('missing'); });
   // 参加者が作るイベント：参加費は無料だけ。0円から金額を入れた瞬間に Stripe の案内を出し、0円に戻す
