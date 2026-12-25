@@ -1056,3 +1056,28 @@ test('コートの予約の記録：施設・日時・金額を記録して一�
   await DB.prepare('DELETE FROM court_bookings').run();
   await DB.prepare('DELETE FROM facilities').run();
 });
+
+test('コートの予約の記録：コートの種類と面数を残す。使うイベントは先に選べ、イベントの日時・場所が画面に渡る', async () => {
+  await postFacility('/admin/facilities', { ...FACILITY, name: '種類テストコート', price: 'Aコート\n平日（6:00-18:00）7,000円\nBコート\n平日（6:00-18:00）5,000円' });
+  const fid = (await DB.prepare("SELECT id FROM facilities WHERE name = '種類テストコート'").first()).id;
+  const ev = await adminPost('/admin/events', { ...EVENT, title: '種類テスト', venue_name: '種類テストコート' });
+  const eid = ev.headers.get('Location').match(/\/admin\/events\/([a-z0-9]+)/)[1];
+  const form = await (await req(`/admin/bookings/new?event=${eid}`, { headers: { Cookie: cookie } })).text();
+  assert.ok(form.indexOf('name="event_id"') < form.indexOf('name="facility"'), '使うイベントが先');
+  assert.match(form, new RegExp(`<option value="${eid}" data-date="2099-01-17" data-start="13:00" data-end="15:00" data-venue="種類テストコート" selected>`));
+  assert.match(form, new RegExp(`<option value="${fid}" selected>種類テストコート`));
+  assert.match(form, /<label class="fld bk-type"><span>コートの種類<\/span><select name="court_type"[^>]*><option value="Aコート">Aコート<\/option><option value="Bコート">Bコート/);
+  assert.match(form, /data-facilities="[^"]*平日（6:00-18:00）7,000円/);
+  let r = await adminPost('/admin/bookings', { event_id: eid, facility: fid, court_type: 'Bコート', courts: '2', date: '2099-01-17', start_time: '13:00', end_time: '15:00', amount_yen: '20000' });
+  assert.equal(r.status, 303);
+  let row = await DB.prepare("SELECT court_type, courts FROM court_bookings WHERE facility_id = ?").bind(fid).first();
+  assert.deepEqual([row.court_type, row.courts], ['Bコート', 2]);
+  assert.match(await (await req('/admin/bookings', { headers: { Cookie: cookie } })).text(), /<small>Bコート 2面　イベント：種類テスト/);
+  // ない種類は残さない
+  await DB.prepare('DELETE FROM court_bookings').run();
+  await adminPost('/admin/bookings', { facility: fid, court_type: 'Zコート', courts: '99', date: '2099-01-17', start_time: '13:00', end_time: '15:00', amount_yen: '1' });
+  row = await DB.prepare("SELECT court_type, courts FROM court_bookings WHERE facility_id = ?").bind(fid).first();
+  assert.deepEqual([row.court_type, row.courts], ['', 20]);
+  await DB.prepare('DELETE FROM court_bookings').run();
+  await DB.prepare('DELETE FROM facilities').run();
+});

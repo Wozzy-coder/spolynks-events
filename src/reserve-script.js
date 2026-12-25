@@ -1,6 +1,8 @@
 // 「予約する」の画面の小さな動き：住所を押したら地図アプリを選ぶシートを出す。施設の追加で Google から施設名・住所・最寄駅を入れる。
 // JS がなくても使える（住所は Googleマップを開くリンク、施設は手で入れる）。
 
+import { jpHolidays, dayKind, labelFits, parsePrice, calcCourt } from './court-price.js';
+
 /** 近くを探すときの距離（km） */
 export const NEAR_KM = 10;
 
@@ -206,6 +208,76 @@ export const RESERVE_JS = `(() => {
       } catch (e) { msg.textContent = '保存できませんでした。もう一度お試しください。'; }
       run.disabled = false;
     });
+  }
+
+  // ---- コートの予約の記録：使うイベントを選ぶと日付・時間・施設を入れる。金額は施設の料金と時間・面数から計算して入れる ----
+  ${jpHolidays.toString()}
+  ${dayKind.toString()}
+  ${labelFits.toString()}
+  ${parsePrice.toString()}
+  ${calcCourt.toString()}
+  const bf = document.getElementById('booking-form');
+  if (bf) {
+    const fac = JSON.parse(bf.dataset.facilities || '[]');
+    const $ = (n) => bf.querySelector('[name=' + n + ']');
+    const amount = $('amount_yen'), hint = bf.querySelector('[data-calc]'), use = bf.querySelector('[data-calc-use]');
+    const typeSel = $('court_type'), typeRow = typeSel.closest('.fld');
+    const KIND = { weekday: '平日', sat: '土曜', sun: '日曜', holiday: '祝日' };
+    const hhmm = (n) => Math.floor(n / 60) + ':' + String(n % 60).padStart(2, '0');
+    const yen = (n) => n.toLocaleString('ja-JP') + '円';
+    const hours = (m) => (Math.round((m / 60) * 100) / 100) + '時間';
+    let last = null, manual = false;
+    const curFac = () => fac.find((f) => f.id === $('facility').value);
+    const fillTypes = () => {
+      const f = curFac();
+      const types = f ? parsePrice(f.price).map((g) => g.type) : [];
+      const keep = typeSel.value;
+      typeSel.textContent = '';
+      types.forEach((t) => typeSel.add(new Option(t || 'ふつう', t)));
+      if (types.includes(keep)) typeSel.value = keep;
+      typeRow.hidden = types.length < 2;
+    };
+    const setSel = (sel, v) => {
+      if (![...sel.options].some((o) => o.value === v)) sel.add(new Option(v, v));
+      sel.value = v;
+    };
+    const show = () => {
+      use.hidden = true;
+      if (!last) { hint.hidden = true; return; }
+      hint.hidden = false;
+      hint.classList.toggle('err', !!last.error);
+      // 計算できないとき、自動で入れた金額は消す（前の計算のままにしない）
+      if (last.error) { hint.textContent = last.error; if (!manual) amount.value = ''; return; }
+      const d = $('date').value;
+      const lines = last.parts.map((p) => p.label + '（' + hhmm(p.from) + '〜' + hhmm(p.to) + '）' + yen(p.yen) + ' × ' + hours(p.to - p.from));
+      hint.textContent = Number(d.slice(5, 7)) + '月' + Number(d.slice(8, 10)) + '日は' + KIND[last.kind] + (last.type ? '・' + last.type : '') + '\\n' + lines.join('\\n') + (last.courts > 1 ? '\\n× ' + last.courts + '面' : '') + '\\n＝ ' + yen(last.amount);
+      if (!manual) amount.value = String(last.amount);
+      else if (Number(amount.value) !== last.amount) { use.textContent = yen(last.amount) + 'にする'; use.hidden = false; }
+    };
+    const calc = () => {
+      const f = curFac();
+      last = f ? calcCourt(f.price, { date: $('date').value, start: $('start_time').value, end: $('end_time').value, type: typeSel.value, courts: $('courts').value }) : null;
+      show();
+    };
+    amount.addEventListener('input', () => { manual = amount.value.trim() !== ''; show(); });
+    use.addEventListener('click', () => { manual = false; show(); });
+    ['facility', 'date', 'start_time', 'end_time', 'court_type', 'courts'].forEach((n) => $(n).addEventListener('change', () => { if (n === 'facility') fillTypes(); calc(); }));
+    $('event_id').addEventListener('change', () => {
+      const o = $('event_id').selectedOptions[0];
+      if (!o || !o.value) return;
+      if (o.dataset.date) $('date').value = o.dataset.date;
+      if (o.dataset.start) setSel($('start_time'), o.dataset.start);
+      setSel($('end_time'), o.dataset.end || '');
+      const f = fac.find((x) => x.name === o.dataset.venue);
+      if (f) { $('facility').value = f.id; fillTypes(); }
+      calc();
+    });
+    // 開いたとき：金額が空なら計算して入れる。入っていて計算と違うなら、手で入れた金額として残す
+    fillTypes();
+    const f0 = curFac();
+    last = f0 ? calcCourt(f0.price, { date: $('date').value, start: $('start_time').value, end: $('end_time').value, type: typeSel.value, courts: $('courts').value }) : null;
+    manual = amount.value.trim() !== '' && !(last && !last.error && Number(amount.value) === last.amount);
+    show();
   }
 
   // ---- 施設の追加・編集 ----

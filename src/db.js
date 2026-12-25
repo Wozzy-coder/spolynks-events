@@ -363,7 +363,7 @@ export async function setFacilityLocation(db, id, lat, lng) {
 
 /* ---------- コートの予約の記録 ---------- */
 
-export const BOOKING_FIELDS = ['facility_id', 'facility_name', 'date', 'start_time', 'end_time', 'amount_yen', 'event_id', 'note'];
+export const BOOKING_FIELDS = ['facility_id', 'facility_name', 'date', 'start_time', 'end_time', 'amount_yen', 'event_id', 'note', 'court_type', 'courts'];
 
 /** 記録の一覧（日時の順）。使うイベントの名前もつける */
 export async function listBookings(db) {

@@ -4,6 +4,7 @@ import * as db from './db.js';
 import * as pay from './stripe.js';
 import * as v from './views.js';
 import * as rv from './reserve-views.js';
+import { parsePrice } from './court-price.js';
 import { sendMail } from './mail.js';
 import { serveStatic } from './static.js';
 import { EMAIL_RE, normEmail, clean, oneLine, nowJst, isLocalDateTime, safeEqual, hmac, getCookie, csvCell } from './util.js';
@@ -81,6 +82,9 @@ export function parseBookingForm(f, { facilities = [], events = [] } = {}) {
     amount_yen: Number.isInteger(amount) ? amount : String(f.get('amount_yen') || '').slice(0, 12),
     event_id: events.some((e) => e.id === f.get('event_id')) ? String(f.get('event_id')) : null,
     note: oneLine(f.get('note') || '', 200),
+    // コートの種類は、その施設の料金の見出しのどれか。面数は1〜20
+    court_type: fac && parsePrice(fac.price).some((g) => g.type && g.type === f.get('court_type')) ? String(f.get('court_type')) : '',
+    courts: Math.min(20, Math.max(1, toInt(f.get('courts')) || 1)),
   };
   const missing = [!data.facility_name && (other ? '施設名' : '施設'), !data.date && '日付', !data.start_time && '時間', String(f.get('amount_yen') ?? '').trim() === '' && '金額'].filter(Boolean);
   let error = '';

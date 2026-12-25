@@ -2,6 +2,7 @@
 import { layout, mapLinks, FORM_CSS, timeOpts } from './views.js';
 import { esc, fmtDateTime } from './util.js';
 import { RESERVE_VERSION, NEAR_KM } from './reserve-script.js';
+import { parsePrice } from './court-price.js';
 
 export const SPORTS = ['ピックルボール', 'テニス', 'パデル', 'バドミントン', '卓球'];
 export const PLACES = { indoor: '屋内', outdoor: '屋外', both: '屋内・屋外' };
@@ -341,7 +342,7 @@ const recordedAt = (iso) => {
 function bookingRow(b) {
   return `<a class="bk-row" href="/admin/bookings/${esc(b.id)}"><span class="bk-when">${esc(dayText(b.date))} ${esc(timeRange(b))}</span><span class="bk-amt">${esc(yenText(b.amount_yen))}</span>
 <span class="bk-fac">${esc(b.facility_name)}</span>
-<small>${[b.event_title && `イベント：${esc(b.event_title)}`, b.note && esc(b.note), `記録：${esc(recordedAt(b.created_at))}`].filter(Boolean).join('　')}</small></a>`;
+<small>${[[b.court_type, Number(b.courts) > 1 ? `${b.courts}面` : ''].filter(Boolean).map(esc).join(' '), b.event_title && `イベント：${esc(b.event_title)}`, b.note && esc(b.note), `記録：${esc(recordedAt(b.created_at))}`].filter(Boolean).join('　')}</small></a>`;
 }
 
 /** 予約の記録の一覧：これから（近い順）と、これまで（新しい順）。合計の金額も出す */
@@ -364,32 +365,43 @@ ${section('これまで', past, 'まだ記録がありません。')}`,
   );
 }
 
-/** 予約の記録の追加・編集。施設は「予約する」の施設から選ぶ（登録にない施設は名前を入れる） */
+/** 予約の記録の追加・編集。使うイベントを先に選ぶと、日付・時間・施設が入る。施設は「予約する」の施設から選ぶ
+    （登録にない施設は名前を入れる）。金額は施設の料金（時間帯ごと）と時間・面数から計算して入れる（直せる） */
 export function bookingForm(b, { facilities = [], events = [], error = '' } = {}) {
   const editing = Boolean(b?.id);
-  const known = facilities.some((f) => f.id === b?.facility_id);
-  const other = Boolean(b?.facility_name) && !known;
-  const facOpts = `<option value=""${!known && !other ? ' selected' : ''} disabled>選んでください</option>${facilities
-    .map((f) => `<option value="${esc(f.id)}"${b?.facility_id === f.id ? ' selected' : ''}>${esc(f.name)}</option>`)
+  const cur = facilities.find((f) => f.id === b?.facility_id);
+  const other = Boolean(b?.facility_name) && !cur;
+  const facOpts = `<option value=""${!cur && !other ? ' selected' : ''} disabled>選んでください</option>${facilities
+    .map((f) => `<option value="${esc(f.id)}"${cur?.id === f.id ? ' selected' : ''}>${esc(f.name)}</option>`)
     .join('')}<option value="other"${other ? ' selected' : ''}>登録にない施設</option>`;
   const evOpts = `<option value="">なし</option>${events
-    .map((e) => `<option value="${esc(e.id)}"${b?.event_id === e.id ? ' selected' : ''}>${esc(fmtDateTime(e.starts_at).replace(/ \d\d:\d\d$/, ''))} ${esc(e.title)}</option>`)
+    .map((e) => `<option value="${esc(e.id)}" data-date="${esc(e.starts_at.slice(0, 10))}" data-start="${esc(e.starts_at.slice(11, 16))}" data-end="${esc((e.ends_at || '').slice(11, 16))}" data-venue="${esc(e.venue_name)}"${b?.event_id === e.id ? ' selected' : ''}>${esc(fmtDateTime(e.starts_at).replace(/ \d\d:\d\d$/, ''))} ${esc(e.title)}</option>`)
     .join('')}`;
-  const body = `<form class="ef" id="booking-form" method="post" action="${editing ? `/admin/bookings/${esc(b.id)}` : '/admin/bookings'}">
+  const types = cur ? parsePrice(cur.price).map((g) => g.type) : [];
+  const typeOpts = types.map((t) => `<option value="${esc(t)}"${b?.court_type === t ? ' selected' : ''}>${esc(t || 'ふつう')}</option>`).join('');
+  const courts = Number(b?.courts) || 1;
+  const facData = facilities.map((f) => ({ id: f.id, name: f.name, price: f.price || '' }));
+  const body = `<form class="ef" id="booking-form" method="post" action="${editing ? `/admin/bookings/${esc(b.id)}` : '/admin/bookings'}" data-facilities="${esc(JSON.stringify(facData))}">
 <div class="ef-top"><a href="/admin/bookings">← もどる</a></div>
 <h1 style="margin:14px 0 6px">${editing ? '予約の記録を直す' : '予約を記録する'}</h1>
 ${error ? `<div class="notice err" role="alert">${esc(error)}</div>` : ''}
+<div class="opts-h">イベント</div>
+<div class="box">
+<label class="fld"><span>使うイベント<small>先に選ぶと、日付・時間・施設（場所が登録した施設と同じとき）が入ります</small></span><select name="event_id" aria-label="使うイベント">${evOpts}</select></label>
+</div>
 <div class="opts-h">コート</div>
 <div class="box">
 <label class="fld"><span>施設${REQ}</span><select name="facility" required aria-label="施設">${facOpts}</select></label>
 <label class="fld bk-other"><span>施設名</span><input name="facility_name" value="${esc(other ? b.facility_name : '')}" maxlength="120" aria-label="施設名"></label>
+<label class="fld bk-type"${types.length > 1 ? '' : ' hidden'}><span>コートの種類</span><select name="court_type" aria-label="コートの種類">${typeOpts}</select></label>
 <label class="fld"><span>日付${REQ}</span><input type="date" name="date" required value="${esc(b?.date)}" aria-label="日付"></label>
-<div class="fld"><span>時間${REQ}</span><div class="bk-time"><select name="start_time" required aria-label="開始">${timeOpts(b?.start_time || '13:00')}</select><span>〜</span><select name="end_time" aria-label="終了">${timeOpts(b?.end_time || '15:00', '未定')}</select></div></div>
-<label class="fld"><span>金額（円）${REQ}<small>半角の数字で。払った（払う）合計の金額</small></span><input name="amount_yen" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="7" required autocomplete="off" value="${esc(b?.amount_yen ?? '')}" placeholder="8000" aria-label="金額"></label>
+<div class="fld"><span>時間${REQ}</span><div class="bk-time"><select name="start_time" required aria-label="開始">${timeOpts(b?.start_time || '13:00')}</select><span>〜</span><select name="end_time" aria-label="終了">${timeOpts(b?.end_time === undefined ? '15:00' : b?.end_time || '', '未定')}</select></div></div>
+<label class="fld"><span>面数</span><select name="courts" aria-label="面数" class="bk-courts">${Array.from({ length: 10 }, (_, k) => `<option value="${k + 1}"${courts === k + 1 ? ' selected' : ''}>${k + 1}面</option>`).join('')}</select></label>
+<div class="fld"><label for="bk-amount"><span>金額（円）${REQ}<small>施設の料金と時間・面数から計算して入れます。直すこともできます（半角の数字）</small></span></label><input id="bk-amount" name="amount_yen" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="7" required autocomplete="off" value="${esc(b?.amount_yen ?? '')}" placeholder="8000" aria-label="金額">
+<p class="bk-calc" data-calc hidden></p><button type="button" class="small" data-calc-use hidden></button></div>
 </div>
 <div class="opts-h">メモ</div>
 <div class="box">
-<label class="fld"><span>使うイベント</span><select name="event_id" aria-label="使うイベント">${evOpts}</select></label>
 <label class="fld"><span>メモ<small>コート番号・予約番号・支払い方法など</small></span><input name="note" value="${esc(b?.note)}" maxlength="200" aria-label="メモ"></label>
 </div>
 <div class="submit-row"><a class="btn secondary submit" href="/admin/bookings" style="text-align:center;background:#fff;color:var(--navy);border:1px solid var(--navy)">キャンセル</a><button class="primary submit" type="submit">${editing ? '保存する' : '記録する'}</button></div>
@@ -400,8 +412,14 @@ ${editing ? `<a class="del-link" href="/admin/bookings/${esc(b.id)}/delete">こ�
     extraHead: `<style>${FORM_CSS}
 .fld.bk-other{display:none}
 .box:has([name=facility] option[value=other]:checked) .fld.bk-other{display:block}
+.fld[hidden]{display:none!important}
 .bk-time{display:flex;align-items:center;gap:8px}
-.bk-time select{width:auto}</style>${head()}`,
+.bk-time select,.bk-courts{width:auto}
+.bk-calc{font-size:13px;color:var(--gray);margin:6px 0 0;white-space:pre-line}
+.bk-calc.err{color:var(--red)}
+[data-calc-use]{margin-top:6px}
+[data-calc-use][hidden]{display:none}
+#bk-amount{font-weight:700}</style>${head()}`,
   });
 }
 
