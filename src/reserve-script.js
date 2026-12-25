@@ -225,10 +225,7 @@ export const RESERVE_JS = `(() => {
     const $ = (n) => bf.querySelector('[name=' + n + ']');
     const amount = $('amount_yen'), hint = bf.querySelector('[data-calc]'), use = bf.querySelector('[data-calc-use]');
     const typeSel = $('court_type'), typeRow = typeSel.closest('.fld');
-    const KIND = { weekday: '平日', sat: '土曜', sun: '日曜', holiday: '祝日' };
-    const hhmm = (n) => Math.floor(n / 60) + ':' + String(n % 60).padStart(2, '0');
     const yen = (n) => n.toLocaleString('ja-JP') + '円';
-    const hours = (m) => (Math.round((m / 60) * 100) / 100) + '時間';
     let last = null, manual = false;
     const curFac = () => fac.find((f) => f.id === $('facility').value);
     const fillTypes = () => {
@@ -251,9 +248,8 @@ export const RESERVE_JS = `(() => {
       hint.classList.toggle('err', !!last.error);
       // 計算できないとき、自動で入れた金額は消す（前の計算のままにしない）
       if (last.error) { hint.textContent = last.error; if (!manual) amount.value = ''; return; }
-      const d = $('date').value;
-      const lines = last.parts.map((p) => p.label + '（' + hhmm(p.from) + '〜' + hhmm(p.to) + '）' + yen(p.yen) + ' × ' + hours(p.to - p.from));
-      hint.textContent = Number(d.slice(5, 7)) + '月' + Number(d.slice(8, 10)) + '日は' + KIND[last.kind] + (last.type ? '・' + last.type : '') + '\\n' + lines.join('\\n') + (last.courts > 1 ? '\\n× ' + last.courts + '面' : '') + '\\n＝ ' + yen(last.amount);
+      // 計算できたときは、計算の中身は出さない（金額だけ入れる）
+      hint.hidden = true;
       if (!manual) amount.value = String(last.amount);
       else if (Number(amount.value) !== last.amount) { use.textContent = yen(last.amount) + 'にする'; use.hidden = false; }
     };
