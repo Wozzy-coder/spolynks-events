@@ -1024,7 +1024,7 @@ test('コートの予約の記録：施設・日時・金額を記録して一�
   const fid = (await DB.prepare("SELECT id FROM facilities WHERE name = '記録テストコート'").first()).id;
   assert.equal((await req('/admin/bookings')).status, 303); // ログインしていない
   // 「予約する」のカードから施設を選んだ状態で開ける
-  assert.match(await (await req('/admin/reserve', { headers: { Cookie: cookie } })).text(), new RegExp(`href="/admin/bookings/new\\?facility=${fid}">予約したら記録する`));
+  assert.doesNotMatch(await (await req('/admin/reserve', { headers: { Cookie: cookie } })).text(), /予約したら記録する|料金や貸し出しは変わることがあります/);
   assert.match(await (await req(`/admin/bookings/new?facility=${fid}`, { headers: { Cookie: cookie } })).text(), new RegExp(`<option value="${fid}" selected>記録テストコート`));
   // 足りない・全角はだめ
   let r = await adminPost('/admin/bookings', { facility: fid, date: '2099-01-17', start_time: '13:00', end_time: '15:00', amount_yen: '' });

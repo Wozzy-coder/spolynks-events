@@ -939,7 +939,7 @@ ${isNew ? '' : `<select class="pill st-${status}" name="status" aria-label="公�
 <div class="ef-head"><div class="cover-pick${img ? ' has' : ''}" data-cover>
 <label class="cover-drop">
 <img class="cover-img" alt="" ${img ? `src="${esc(img)}"` : ''} data-cover-img>
-<span class="cover-empty">${ICON.photo}<b>写真を追加</b><small>ドラッグでも入れられます</small></span>
+<span class="cover-empty">${ICON.photo}<b>写真を追加</b><small>又はドラッグして追加</small></span>
 <input type="file" name="image" accept="image/jpeg,image/png,image/webp" data-cover-input>
 </label>
 <div class="cover-actions"><button type="button" class="small" data-cover-change>変更</button><button type="button" class="small danger" data-cover-remove>削除</button></div>

@@ -21,7 +21,6 @@ const CSS = `
 .rv-head{display:flex;align-items:baseline;justify-content:space-between;gap:12px;flex-wrap:wrap}
 .rv-head a{font-size:14px;color:var(--gray)}
 .rv-links{display:flex;gap:14px}
-.rv-log{grid-column:1/-1;justify-self:end;font-size:13px;color:var(--gray)}
 .bk-sum{display:flex;gap:10px;flex-wrap:wrap;margin:10px 0 4px}
 .bk-sum div{background:#fff;border:1px solid var(--line);border-radius:14px;padding:10px 14px;min-width:140px}
 .bk-sum small{display:block;color:var(--gray);font-size:12px}
@@ -66,7 +65,6 @@ const CSS = `
 .rv-meta .addr{color:inherit;font-weight:400;text-decoration:underline;text-decoration-color:#c5cfda;text-underline-offset:4px}
 .rv .btn{display:inline-flex;align-items:center;gap:6px;padding:10px 18px;font-size:15px;white-space:nowrap}
 .rv .btn svg{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
-.rv-note{font-size:12px;color:var(--gray);margin:16px 2px 0}
 .rv-where{position:relative}
 .rv-where .loc-list{position:absolute;left:0;right:0;top:calc(100% + 4px);z-index:5;background:#fff;border:1px solid var(--line);border-radius:12px;overflow:hidden;box-shadow:0 8px 24px rgba(9,39,66,.12)}
 .rv-where .loc-list button{display:block;width:100%;text-align:left;background:#fff;color:var(--navy);border:0;border-radius:0;padding:10px 16px;font-size:14px;font-weight:400;box-shadow:none;transform:none}
@@ -192,8 +190,7 @@ function card(f) {
 <div><dt>${ICON.pin}住所</dt><dd>${addr}</dd></div>
 <div><dt>${ICON.yen}料金</dt><dd>${priceHtml(f.price)}</dd></div>
 <div><dt>${ICON.paddle}ラケット</dt><dd>${rentalHtml(f)}</dd></div>
-</dl>
-<a class="rv-log" href="/admin/bookings/new?facility=${esc(f.id)}">予約したら記録する</a></article>`;
+</dl></article>`;
 }
 
 /** 住所を押したときに下から出す選択（ほかの操作はできない。JS がないときは住所のリンクで Googleマップを開く） */
@@ -244,8 +241,7 @@ export function reserveListPage(all, { q = '', at = null, sport = '', place = ''
 </form>
 ${count}
 ${shown.map(card).join('\n') || `<p class="muted">条件に合う施設がありません。<a href="/admin/reserve">絞り込みをやめる</a></p>`}
-${shown.map(sheet).join('')}
-<p class="rv-note">料金や貸し出しは変わることがあります。くわしくは各施設のページでご確認ください。</p>`;
+${shown.map(sheet).join('')}`;
   return layout(
     'コートを予約する',
     `<div class="rv-head"><h1>コートを予約する</h1><span class="rv-links"><a href="/admin/bookings">予約の記録</a><a href="/admin/facilities">施設の追加・編集</a></span></div>
@@ -356,7 +352,6 @@ export function bookingListPage(list, { today, flash = '' }) {
   return layout(
     'コートの予約の記録',
     `${flash ? `<div class="notice ok">${esc(flash)}</div>` : ''}<div class="rv-head"><h1>コートの予約の記録</h1><a href="/admin/reserve">「予約する」を見る</a></div>
-<p class="rv-lead">各施設のサイトで予約したコートの、日時と金額の記録です。押すと直せます。</p>
 <div class="bk-sum"><div><small>これからの予約</small><b>${esc(yenText(sum(next)))}</b></div><div><small>${Number(month.slice(5))}月の予約</small><b>${esc(yenText(sum(thisMonth)))}</b></div></div>
 <p><a class="btn primary" href="/admin/bookings/new">＋ 予約を記録する</a></p>
 ${section('これから', next, 'これからの予約はありません。')}
@@ -387,7 +382,7 @@ export function bookingForm(b, { facilities = [], events = [], error = '' } = {}
 ${error ? `<div class="notice err" role="alert">${esc(error)}</div>` : ''}
 <div class="opts-h">イベント</div>
 <div class="box">
-<label class="fld"><span>使うイベント<small>先に選ぶと、日付・時間と、場所に近い名前の施設が入ります</small></span><select name="event_id" aria-label="使うイベント">${evOpts}</select></label>
+<label class="fld"><span>使うイベント</span><select name="event_id" aria-label="使うイベント">${evOpts}</select></label>
 </div>
 <div class="opts-h">コート</div>
 <div class="box">
@@ -397,7 +392,7 @@ ${error ? `<div class="notice err" role="alert">${esc(error)}</div>` : ''}
 <label class="fld"><span>日付${REQ}</span><input type="date" name="date" required value="${esc(b?.date)}" aria-label="日付"></label>
 <div class="fld"><span>時間${REQ}</span><div class="bk-time"><select name="start_time" required aria-label="開始">${timeOpts(b?.start_time || '13:00')}</select><span>〜</span><select name="end_time" aria-label="終了">${timeOpts(b?.end_time === undefined ? '15:00' : b?.end_time || '', '未定')}</select></div></div>
 <label class="fld"><span>面数</span><select name="courts" aria-label="面数" class="bk-courts">${Array.from({ length: 10 }, (_, k) => `<option value="${k + 1}"${courts === k + 1 ? ' selected' : ''}>${k + 1}面</option>`).join('')}</select></label>
-<div class="fld"><label for="bk-amount"><span>金額（円）${REQ}<small>施設の料金と時間・面数から計算して入れます。直すこともできます（半角の数字）</small></span></label><input id="bk-amount" name="amount_yen" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="7" required autocomplete="off" value="${esc(b?.amount_yen ?? '')}" placeholder="8000" aria-label="金額">
+<div class="fld"><label for="bk-amount"><span>金額（円）${REQ}</span></label><input id="bk-amount" name="amount_yen" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="7" required autocomplete="off" value="${esc(b?.amount_yen ?? '')}" placeholder="8000" aria-label="金額">
 <p class="bk-calc" data-calc hidden></p><button type="button" class="small" data-calc-use hidden></button></div>
 </div>
 <div class="opts-h">メモ</div>

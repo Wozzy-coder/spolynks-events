@@ -243,7 +243,7 @@ export const RESERVE_JS = `(() => {
     };
     const show = () => {
       use.hidden = true;
-      if (!last) { hint.hidden = false; hint.classList.remove('err'); hint.textContent = $('facility').value === 'other' ? '登録にない施設は、金額を入れてください' : '施設を選ぶと金額を計算します'; return; }
+      if (!last) { hint.hidden = true; return; }
       hint.hidden = false;
       hint.classList.toggle('err', !!last.error);
       // 計算できないとき、自動で入れた金額は消す（前の計算のままにしない）
