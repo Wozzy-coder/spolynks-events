@@ -9,6 +9,7 @@ const hash = (s) => {
 };
 
 export const ADMIN_FORM_JS = `(() => {
+  const numOf = (el) => Number(String(el.value).normalize('NFKC').replace(/[^0-9]/g, '')) || 0;
   const f = document.getElementById('event-form');
   if (!f) return;
   const q = (s) => f.querySelector(s);
@@ -33,8 +34,8 @@ export const ADMIN_FORM_JS = `(() => {
     bad[0].focus({ preventScroll: true });
   });
   // 数字の欄（定員・参加費）：全角で入れても半角の数字にする。数字以外（カンマ・「円」など）は取る。
-  // 日本語入力の変換中は触らない。Safari（iPhone）は確定の印（compositionend）のあとに確定の文字を入れるので、
-  // その場で直すと確定の文字がもう一度入って「77」になる。確定が終わってから（次の順番で）直す
+  // 入力中は一切書きかえない（iPhone の日本語入力は、入力中に書きかえると確定の文字がもう一度入って「11」「2222」になる）。
+  // 欄を離れたときと、保存のときに直す。金額の計算は全角のままでも読めるようにする（numOf）
   const isNum = (el) => el && el.matches && el.matches('[data-num]');
   const toNum = (el) => {
     const v = el.value.normalize('NFKC').replace(/[^0-9]/g, '');
@@ -42,18 +43,8 @@ export const ADMIN_FORM_JS = `(() => {
     el.value = v;
     return true;
   };
-  let composing = false;
-  f.addEventListener('compositionstart', (ev) => { if (isNum(ev.target)) composing = true; });
-  f.addEventListener('compositionend', (ev) => {
-    const el = ev.target;
-    if (!isNum(el)) return;
-    setTimeout(() => {
-      composing = false;
-      if (toNum(el)) el.dispatchEvent(new Event('input', { bubbles: true }));
-    }, 0);
-  });
-  f.addEventListener('input', (ev) => { if (isNum(ev.target) && !ev.isComposing && !composing) toNum(ev.target); }, true);
-  f.addEventListener('change', (ev) => { if (isNum(ev.target)) toNum(ev.target); }, true);
+  f.addEventListener('focusout', (ev) => { if (isNum(ev.target) && toNum(ev.target)) ev.target.dispatchEvent(new Event('input', { bubbles: true })); });
+  f.addEventListener('submit', () => f.querySelectorAll('[data-num]').forEach(toNum), true);
   f.addEventListener('input', (ev) => { if (ev.target.validity && ev.target.validity.valid) rowOf(ev.target).classList.remove('missing'); });
   f.addEventListener('change', (ev) => { if (ev.target.validity && ev.target.validity.valid) rowOf(ev.target).classList.remove('missing'); });
   // 参加者が作るイベント：参加費は無料だけ。0円から金額を入れた瞬間に Stripe の案内を出し、0円に戻す
@@ -61,7 +52,7 @@ export const ADMIN_FORM_JS = `(() => {
   if (lock) {
     const fee = q('[data-fee-input]');
     fee.addEventListener('input', () => {
-      if (Number(fee.value) > 0) { lock.classList.add('show'); fee.value = '0'; }
+      if (numOf(fee) > 0) { lock.classList.add('show'); fee.value = '0'; }
     });
     lock.querySelectorAll('[data-stripe]').forEach((b) => b.addEventListener('click', () => { q('[data-stripe-msg]').hidden = false; }));
   }
@@ -188,6 +179,25 @@ export const ADMIN_FORM_JS = `(() => {
     cimg.src = URL.createObjectURL(cin.files[0]);
     cover.classList.add('has'); rmFlag.value = '0';
   });
+  // 写真はドラッグで入れてもよい（写真の枠の上に落とす）
+  const drop = cover.querySelector('.cover-drop');
+  const hasFile = (ev) => ev.dataTransfer && [...ev.dataTransfer.types].includes('Files');
+  ['dragenter', 'dragover'].forEach((t) => drop.addEventListener(t, (ev) => {
+    if (!hasFile(ev)) return;
+    ev.preventDefault(); ev.dataTransfer.dropEffect = 'copy'; cover.classList.add('drag');
+  }));
+  drop.addEventListener('dragleave', (ev) => { if (!drop.contains(ev.relatedTarget)) cover.classList.remove('drag'); });
+  drop.addEventListener('drop', (ev) => {
+    if (!hasFile(ev)) return;
+    ev.preventDefault(); cover.classList.remove('drag');
+    const file = [...ev.dataTransfer.files].find((x) => ['image/jpeg', 'image/png', 'image/webp'].includes(x.type));
+    if (!file) { alert('JPEG・PNG・WebP の写真を入れてください。'); return; }
+    try { const dt = new DataTransfer(); dt.items.add(file); cin.files = dt.files; } catch (e) { return; }
+    cin.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  // 写真の枠の外に落としても、ブラウザが写真を開いて画面が切りかわらないようにする
+  window.addEventListener('dragover', (ev) => { if (hasFile(ev)) ev.preventDefault(); });
+  window.addEventListener('drop', (ev) => { if (hasFile(ev) && !drop.contains(ev.target)) ev.preventDefault(); });
   q('[data-cover-change]').addEventListener('click', () => cin.click());
   q('[data-cover-remove]').addEventListener('click', () => {
     cin.value = ''; cimg.removeAttribute('src'); cover.classList.remove('has'); rmFlag.value = '1';
@@ -199,7 +209,7 @@ export const ADMIN_FORM_JS = `(() => {
     const box = fee.closest('.box');
     const yen = (n) => n.toLocaleString('ja-JP') + '円';
     const rebuild = () => {
-      const f = Math.max(0, Math.floor(Number(fee.value) || 0));
+      const f = Math.max(0, Math.floor(numOf(fee)));
       box.toggleAttribute('data-free', !(f > 0));
       const base = Number(onsiteSel.dataset.base) || 0;
       const extra = Math.min(Math.max((Number(onsiteSel.value) || base) - base, 0), ${ONSITE_MAX_EXTRA});

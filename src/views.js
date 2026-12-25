@@ -718,6 +718,9 @@ export const FORM_CSS = `
 .cover-empty svg{width:34px;height:34px;fill:none;stroke:var(--gray);stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
 .cover-empty b{color:var(--navy);font-size:15px}
 .cover-pick.has .cover-drop{border-style:solid;border-color:transparent}
+.cover-empty small{font-size:11px}
+.cover-pick.drag .cover-drop{border:2px dashed var(--navy);background:#f2f5f8}
+.cover-pick.has.drag .cover-img{opacity:.5}
 .cover-pick.has .cover-img{display:block}
 .cover-pick.has .cover-empty{display:none}
 .cover-actions{display:none;gap:6px;justify-content:center;margin-top:8px}
@@ -880,7 +883,7 @@ ${isNew ? '' : `<select class="pill st-${status}" name="status" aria-label="公�
 <div class="ef-head"><div class="cover-pick${img ? ' has' : ''}" data-cover>
 <label class="cover-drop">
 <img class="cover-img" alt="" ${img ? `src="${esc(img)}"` : ''} data-cover-img>
-<span class="cover-empty">${ICON.photo}<b>写真を追加</b></span>
+<span class="cover-empty">${ICON.photo}<b>写真を追加</b><small>ドラッグでも入れられます</small></span>
 <input type="file" name="image" accept="image/jpeg,image/png,image/webp" data-cover-input>
 </label>
 <div class="cover-actions"><button type="button" class="small" data-cover-change>変更</button><button type="button" class="small danger" data-cover-remove>削除</button></div>
