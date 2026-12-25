@@ -44,6 +44,13 @@ function listFee(e) {
   return '無料';
 }
 
+/** 主催者のイベント画面の「コート」の行（このイベントにつないだコートの予約の記録） */
+function courtHtml(e, list) {
+  const rows = list.map((b) => `<a href="/admin/bookings/${esc(b.id)}">${esc(fmtDateTime(`${b.date}T${b.start_time}`))}〜${esc(b.end_time || '')}　${esc(b.facility_name)}　${esc(yen(b.amount_yen))}</a>`);
+  const total = list.reduce((t, b) => t + Number(b.amount_yen || 0), 0);
+  return `<dt>コート</dt><dd>${rows.length ? `${rows.join('<br>')}${rows.length > 1 ? `<br><span class="muted">合計 ${esc(yen(total))}</span>` : ''}` : '<span class="muted">記録なし</span>'}<br><a class="muted" href="/admin/bookings/new?event=${esc(e.id)}">コートの予約を記録する</a></dd>`;
+}
+
 /** 主催者のイベント画面の「参加費」の行 */
 function adminFeeHtml(e) {
   const mode = onsiteAllowed(e) ? payMode(e) : 'online';
@@ -853,7 +860,7 @@ function levelOpts(cur) {
 }
 /** 時刻の選択肢（15分ごと）。blank を渡すと空の選択肢を先頭に足す */
 const QUARTERS = Array.from({ length: 96 }, (_, i) => `${String(Math.floor(i / 4)).padStart(2, '0')}:${String((i % 4) * 15).padStart(2, '0')}`);
-function timeOpts(cur, blank) {
+export function timeOpts(cur, blank) {
   const list = cur && !QUARTERS.includes(cur) ? [...QUARTERS, cur].sort() : QUARTERS; // 前の5分刻みの時刻も残す
   return (blank ? `<option value=""${cur ? '' : ' selected'}>${blank}</option>` : '') + list.map((t) => `<option${t === cur ? ' selected' : ''}>${t}</option>`).join('');
 }
@@ -1016,7 +1023,7 @@ ${
   return host?.token ? out.replace('index,follow', 'noindex,nofollow') : out;
 }
 
-export function adminEventPage(e, regs, { origin, flash = '', host = null, now = '' }) {
+export function adminEventPage(e, regs, { origin, flash = '', host = null, now = '', bookings = null }) {
   const active = regs.filter((r) => r.status !== 'cancelled');
   const t = host?.token ? esc(host.token) : '';
   const P = host
@@ -1060,6 +1067,7 @@ export function adminEventPage(e, regs, { origin, flash = '', host = null, now =
 <dl class="info"><dt>日時</dt><dd>${esc(fmtRange(e.starts_at, e.ends_at))}</dd><dt>場所</dt><dd>${esc(e.venue_name)}</dd>
 <dt>申込み</dt><dd>確定 ${e.confirmed_count - pendingN}/${e.capacity}名${pendingN ? `・<b>承認待ち ${pendingN}名</b>` : ''}・キャンセル待ち ${e.waitlisted_count}名</dd>
 ${adminFeeHtml(e)}
+${bookings ? courtHtml(e, bookings) : ''}
 <dt>参加方法</dt><dd>${e.approval_required ? '承認制<br><span class="muted">申込みを確認して「承認」か「見送る」を選んでください。有料なら承認したときに引き落とし、見送ると請求されません</span>' : '申し込んだら参加確定'}</dd>
 <dt>公開範囲</dt><dd>${e.visibility === 'private' ? '限定公開<br><span class="muted">下の URL を知っている人だけが開けます（一覧には出ません）</span>' : `公開<br><span class="muted">${esc(VIS_NOTE.public)}</span>`}</dd>
 <dt>${e.visibility === 'private' ? '共有用URL' : '公開URL'}</dt><dd><a href="/e/${esc(e.id)}" target="_blank">${esc(publicUrl)}</a>${

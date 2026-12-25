@@ -360,3 +360,44 @@ export async function deleteFacility(db, id) {
 export async function setFacilityLocation(db, id, lat, lng) {
   await db.prepare("UPDATE facilities SET lat = ?, lng = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?").bind(lat, lng, id).run();
 }
+
+/* ---------- コートの予約の記録 ---------- */
+
+export const BOOKING_FIELDS = ['facility_id', 'facility_name', 'date', 'start_time', 'end_time', 'amount_yen', 'event_id', 'note'];
+
+/** 記録の一覧（日時の順）。使うイベントの名前もつける */
+export async function listBookings(db) {
+  const { results } = await db
+    .prepare('SELECT b.*, e.title AS event_title FROM court_bookings b LEFT JOIN events e ON e.id = b.event_id ORDER BY b.date, b.start_time, b.created_at')
+    .all();
+  return results;
+}
+
+export async function listEventBookings(db, eventId) {
+  const { results } = await db.prepare('SELECT * FROM court_bookings WHERE event_id = ? ORDER BY date, start_time').bind(eventId).all();
+  return results;
+}
+
+export async function getBooking(db, id) {
+  return db.prepare('SELECT * FROM court_bookings WHERE id = ?').bind(id).first();
+}
+
+export async function createBooking(db, data) {
+  const id = randomId(8);
+  await db
+    .prepare(`INSERT INTO court_bookings (id, ${BOOKING_FIELDS.join(', ')}) VALUES (?, ${BOOKING_FIELDS.map(() => '?').join(', ')})`)
+    .bind(id, ...BOOKING_FIELDS.map((k) => data[k] ?? null))
+    .run();
+  return id;
+}
+
+export async function updateBooking(db, id, data) {
+  await db
+    .prepare(`UPDATE court_bookings SET ${BOOKING_FIELDS.map((c) => `${c} = ?`).join(', ')}, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?`)
+    .bind(...BOOKING_FIELDS.map((k) => data[k] ?? null), id)
+    .run();
+}
+
+export async function deleteBooking(db, id) {
+  await db.prepare('DELETE FROM court_bookings WHERE id = ?').bind(id).run();
+}

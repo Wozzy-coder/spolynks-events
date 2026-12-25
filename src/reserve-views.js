@@ -1,6 +1,6 @@
 // 「予約する」：コートを予約できる施設の一覧（主催者の画面）。予約そのものは各施設のページで行う
-import { layout, mapLinks, FORM_CSS } from './views.js';
-import { esc } from './util.js';
+import { layout, mapLinks, FORM_CSS, timeOpts } from './views.js';
+import { esc, fmtDateTime } from './util.js';
 import { RESERVE_VERSION, NEAR_KM } from './reserve-script.js';
 
 export const SPORTS = ['ピックルボール', 'テニス', 'パデル', 'バドミントン', '卓球'];
@@ -19,7 +19,24 @@ const ICON = {
 const CSS = `
 .rv-head{display:flex;align-items:baseline;justify-content:space-between;gap:12px;flex-wrap:wrap}
 .rv-head a{font-size:14px;color:var(--gray)}
+.rv-links{display:flex;gap:14px}
+.rv-log{grid-column:1/-1;justify-self:end;font-size:13px;color:var(--gray)}
+.bk-sum{display:flex;gap:10px;flex-wrap:wrap;margin:10px 0 4px}
+.bk-sum div{background:#fff;border:1px solid var(--line);border-radius:14px;padding:10px 14px;min-width:140px}
+.bk-sum small{display:block;color:var(--gray);font-size:12px}
+.bk-sum b{font-size:18px}
+.bk-h{font-size:13px;font-weight:800;color:var(--gray);margin:20px 4px 6px}
+.bk-row{display:grid;grid-template-columns:1fr auto;gap:2px 12px;padding:12px 16px;text-decoration:none;color:inherit}
+.bk-row+.bk-row{border-top:1px solid var(--line)}
+.bk-row:hover{background:#f7f9fb}
+.bk-when{font-weight:800;font-size:15px}
+.bk-amt{font-weight:800;font-size:15px;text-align:right}
+.bk-row small{grid-column:1/-1;color:var(--gray);font-size:12px}
+.bk-row .bk-fac{grid-column:1/-1;font-size:14px}
 .rv-lead{color:var(--gray);font-size:14px;margin:-8px 0 16px}
+.rv-head{margin-bottom:8px}
+.rv-head h1{margin-bottom:0}
+.rv-head+.rv-lead{margin-top:0}
 .rv-filter{display:grid;gap:10px;margin:0 0 6px}
 .rv-search{display:flex;align-items:center;gap:8px;border:1px solid var(--line);border-radius:12px;background:#fff;padding:0 12px}
 .rv-search svg{width:18px;height:18px;flex:none;fill:none;stroke:var(--gray);stroke-width:1.8;stroke-linecap:round}
@@ -174,7 +191,8 @@ function card(f) {
 <div><dt>${ICON.pin}住所</dt><dd>${addr}</dd></div>
 <div><dt>${ICON.yen}料金</dt><dd>${priceHtml(f.price)}</dd></div>
 <div><dt>${ICON.paddle}ラケット</dt><dd>${rentalHtml(f)}</dd></div>
-</dl></article>`;
+</dl>
+<a class="rv-log" href="/admin/bookings/new?facility=${esc(f.id)}">予約したら記録する</a></article>`;
 }
 
 /** 住所を押したときに下から出す選択（ほかの操作はできない。JS がないときは住所のリンクで Googleマップを開く） */
@@ -229,7 +247,7 @@ ${shown.map(sheet).join('')}
 <p class="rv-note">料金や貸し出しは変わることがあります。くわしくは各施設のページでご確認ください。</p>`;
   return layout(
     'コートを予約する',
-    `<div class="rv-head"><h1>コートを予約する</h1><a href="/admin/facilities">施設の追加・編集</a></div>
+    `<div class="rv-head"><h1>コートを予約する</h1><span class="rv-links"><a href="/admin/bookings">予約の記録</a><a href="/admin/facilities">施設の追加・編集</a></span></div>
 <p class="rv-lead">予約は各施設のページで行います（Spolynk Spot では予約しません）。</p>${body}`,
     { admin: true, extraHead: head() },
   );
@@ -305,6 +323,93 @@ export function facilityDeletePage(f) {
     '施設を削除',
     `<h1>施設を削除しますか？</h1><p><b>${esc(f.name)}</b> を「予約する」の一覧から消します。元には戻せません。</p>
 <form method="post" action="/admin/facilities/${esc(f.id)}/delete"><input type="hidden" name="confirm" value="yes"><button class="danger" type="submit">削除する</button> <a href="/admin/facilities/${esc(f.id)}">やめる</a></form>`,
+    { admin: true },
+  );
+}
+
+/* ---------- コートの予約の記録 ---------- */
+
+const yenText = (n) => `${Number(n || 0).toLocaleString('ja-JP')}円`;
+const timeRange = (b) => `${b.start_time}〜${b.end_time || ''}`;
+const dayText = (date) => fmtDateTime(`${date}T00:00`).replace(/ 00:00$/, '');
+/** 記録した日時（日本時間） */
+const recordedAt = (iso) => {
+  const t = Date.parse(iso);
+  return Number.isFinite(t) ? fmtDateTime(new Date(t + 9 * 3600e3).toISOString().slice(0, 16)) : '';
+};
+
+function bookingRow(b) {
+  return `<a class="bk-row" href="/admin/bookings/${esc(b.id)}"><span class="bk-when">${esc(dayText(b.date))} ${esc(timeRange(b))}</span><span class="bk-amt">${esc(yenText(b.amount_yen))}</span>
+<span class="bk-fac">${esc(b.facility_name)}</span>
+<small>${[b.event_title && `イベント：${esc(b.event_title)}`, b.note && esc(b.note), `記録：${esc(recordedAt(b.created_at))}`].filter(Boolean).join('　')}</small></a>`;
+}
+
+/** 予約の記録の一覧：これから（近い順）と、これまで（新しい順）。合計の金額も出す */
+export function bookingListPage(list, { today, flash = '' }) {
+  const next = list.filter((b) => b.date >= today);
+  const past = list.filter((b) => b.date < today).reverse();
+  const month = today.slice(0, 7);
+  const sum = (xs) => xs.reduce((t, b) => t + Number(b.amount_yen || 0), 0);
+  const thisMonth = list.filter((b) => b.date.startsWith(month));
+  const section = (title, xs, empty) => `<div class="bk-h">${title}（${xs.length}件）</div>${xs.length ? `<div class="fa-list" style="margin-top:0">${xs.map(bookingRow).join('')}</div>` : `<p class="muted">${empty}</p>`}`;
+  return layout(
+    'コートの予約の記録',
+    `${flash ? `<div class="notice ok">${esc(flash)}</div>` : ''}<div class="rv-head"><h1>コートの予約の記録</h1><a href="/admin/reserve">「予約する」を見る</a></div>
+<p class="rv-lead">各施設のサイトで予約したコートの、日時と金額の記録です。押すと直せます。</p>
+<div class="bk-sum"><div><small>これからの予約</small><b>${esc(yenText(sum(next)))}</b></div><div><small>${Number(month.slice(5))}月の予約</small><b>${esc(yenText(sum(thisMonth)))}</b></div></div>
+<p><a class="btn primary" href="/admin/bookings/new">＋ 予約を記録する</a></p>
+${section('これから', next, 'これからの予約はありません。')}
+${section('これまで', past, 'まだ記録がありません。')}`,
+    { admin: true, extraHead: head() },
+  );
+}
+
+/** 予約の記録の追加・編集。施設は「予約する」の施設から選ぶ（登録にない施設は名前を入れる） */
+export function bookingForm(b, { facilities = [], events = [], error = '' } = {}) {
+  const editing = Boolean(b?.id);
+  const known = facilities.some((f) => f.id === b?.facility_id);
+  const other = Boolean(b?.facility_name) && !known;
+  const facOpts = `<option value=""${!known && !other ? ' selected' : ''} disabled>選んでください</option>${facilities
+    .map((f) => `<option value="${esc(f.id)}"${b?.facility_id === f.id ? ' selected' : ''}>${esc(f.name)}</option>`)
+    .join('')}<option value="other"${other ? ' selected' : ''}>登録にない施設</option>`;
+  const evOpts = `<option value="">なし</option>${events
+    .map((e) => `<option value="${esc(e.id)}"${b?.event_id === e.id ? ' selected' : ''}>${esc(fmtDateTime(e.starts_at).replace(/ \d\d:\d\d$/, ''))} ${esc(e.title)}</option>`)
+    .join('')}`;
+  const body = `<form class="ef" id="booking-form" method="post" action="${editing ? `/admin/bookings/${esc(b.id)}` : '/admin/bookings'}">
+<div class="ef-top"><a href="/admin/bookings">← もどる</a></div>
+<h1 style="margin:14px 0 6px">${editing ? '予約の記録を直す' : '予約を記録する'}</h1>
+${error ? `<div class="notice err" role="alert">${esc(error)}</div>` : ''}
+<div class="opts-h">コート</div>
+<div class="box">
+<label class="fld"><span>施設${REQ}</span><select name="facility" required aria-label="施設">${facOpts}</select></label>
+<label class="fld bk-other"><span>施設名</span><input name="facility_name" value="${esc(other ? b.facility_name : '')}" maxlength="120" aria-label="施設名"></label>
+<label class="fld"><span>日付${REQ}</span><input type="date" name="date" required value="${esc(b?.date)}" aria-label="日付"></label>
+<div class="fld"><span>時間${REQ}</span><div class="bk-time"><select name="start_time" required aria-label="開始">${timeOpts(b?.start_time || '13:00')}</select><span>〜</span><select name="end_time" aria-label="終了">${timeOpts(b?.end_time || '15:00', '未定')}</select></div></div>
+<label class="fld"><span>金額（円）${REQ}<small>半角の数字で。払った（払う）合計の金額</small></span><input name="amount_yen" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="7" required autocomplete="off" value="${esc(b?.amount_yen ?? '')}" placeholder="8000" aria-label="金額"></label>
+</div>
+<div class="opts-h">メモ</div>
+<div class="box">
+<label class="fld"><span>使うイベント</span><select name="event_id" aria-label="使うイベント">${evOpts}</select></label>
+<label class="fld"><span>メモ<small>コート番号・予約番号・支払い方法など</small></span><input name="note" value="${esc(b?.note)}" maxlength="200" aria-label="メモ"></label>
+</div>
+<div class="submit-row"><a class="btn secondary submit" href="/admin/bookings" style="text-align:center;background:#fff;color:var(--navy);border:1px solid var(--navy)">キャンセル</a><button class="primary submit" type="submit">${editing ? '保存する' : '記録する'}</button></div>
+${editing ? `<a class="del-link" href="/admin/bookings/${esc(b.id)}/delete">この記録を削除する</a>` : ''}
+</form>`;
+  return layout(editing ? '予約の記録を直す' : '予約を記録する', body, {
+    admin: true,
+    extraHead: `<style>${FORM_CSS}
+.fld.bk-other{display:none}
+.box:has([name=facility] option[value=other]:checked) .fld.bk-other{display:block}
+.bk-time{display:flex;align-items:center;gap:8px}
+.bk-time select{width:auto}</style>${head()}`,
+  });
+}
+
+export function bookingDeletePage(b) {
+  return layout(
+    '予約の記録を削除',
+    `<h1>この記録を削除しますか？</h1><p><b>${esc(dayText(b.date))} ${esc(timeRange(b))}　${esc(b.facility_name)}</b>（${esc(yenText(b.amount_yen))}）の記録を消します。施設での予約は取り消されません。元には戻せません。</p>
+<form method="post" action="/admin/bookings/${esc(b.id)}/delete"><input type="hidden" name="confirm" value="yes"><button class="danger" type="submit">削除する</button> <a href="/admin/bookings/${esc(b.id)}">やめる</a></form>`,
     { admin: true },
   );
 }

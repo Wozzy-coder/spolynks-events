@@ -1018,3 +1018,41 @@ test('内容のテンプレート：主催者の作成画面だけ。会場は�
   assert.doesNotMatch(h, /株式会社/);
   await DB.prepare('DELETE FROM facilities').run();
 });
+
+test('コートの予約の記録：施設・日時・金額を記録して一覧で見られる。イベントの画面にも出る（主催者だけ）', async () => {
+  await postFacility('/admin/facilities', { ...FACILITY, name: '記録テストコート' });
+  const fid = (await DB.prepare("SELECT id FROM facilities WHERE name = '記録テストコート'").first()).id;
+  assert.equal((await req('/admin/bookings')).status, 303); // ログインしていない
+  // 「予約する」のカードから施設を選んだ状態で開ける
+  assert.match(await (await req('/admin/reserve', { headers: { Cookie: cookie } })).text(), new RegExp(`href="/admin/bookings/new\\?facility=${fid}">予約したら記録する`));
+  assert.match(await (await req(`/admin/bookings/new?facility=${fid}`, { headers: { Cookie: cookie } })).text(), new RegExp(`<option value="${fid}" selected>記録テストコート`));
+  // 足りない・全角はだめ
+  let r = await adminPost('/admin/bookings', { facility: fid, date: '2099-01-17', start_time: '13:00', end_time: '15:00', amount_yen: '' });
+  assert.match(await r.text(), /次の欄を入れてください：金額/);
+  r = await adminPost('/admin/bookings', { facility: fid, date: '2099-01-17', start_time: '13:00', end_time: '15:00', amount_yen: '８０００' });
+  assert.match(await r.text(), /金額は半角の数字で入れてください/);
+  r = await adminPost('/admin/bookings', { facility: fid, date: '2099-01-17', start_time: '15:00', end_time: '13:00', amount_yen: '8000' });
+  assert.match(await r.text(), /終わりの時間は、始まりより後にしてください/);
+  // イベントにつないで記録
+  const ev = await adminPost('/admin/events', { ...EVENT, title: 'コート記録テスト' });
+  const eid = ev.headers.get('Location').match(/\/admin\/events\/([a-z0-9]+)/)[1];
+  r = await adminPost('/admin/bookings', { facility: fid, date: '2099-01-17', start_time: '13:00', end_time: '15:00', amount_yen: '8000', event_id: eid, note: '2面' });
+  assert.equal(r.status, 303);
+  await adminPost('/admin/bookings', { facility: 'other', facility_name: 'よその体育館', date: '2000-01-01', start_time: '09:00', end_time: '', amount_yen: '1200' });
+  const list = await (await req('/admin/bookings', { headers: { Cookie: cookie } })).text();
+  assert.match(list, /これから（1件）[\s\S]*1月17日\(土\) 13:00〜15:00<\/span><span class="bk-amt">8,000円[\s\S]*記録テストコート[\s\S]*イベント：コート記録テスト　2面　記録：/);
+  assert.match(list, /これまで（1件）[\s\S]*09:00〜<\/span><span class="bk-amt">1,200円[\s\S]*よその体育館/);
+  assert.match(list, /これからの予約<\/small><b>8,000円/);
+  const evPage = await (await req(`/admin/events/${eid}`, { headers: { Cookie: cookie } })).text();
+  assert.match(evPage, /<dt>コート<\/dt><dd><a href="\/admin\/bookings\/[a-z0-9]+">1月17日\(土\) 13:00〜15:00　記録テストコート　8,000円<\/a>/);
+  // 直す・消す
+  const bid = (await DB.prepare("SELECT id FROM court_bookings WHERE facility_name = '記録テストコート'").first()).id;
+  r = await adminPost(`/admin/bookings/${bid}`, { facility: fid, date: '2099-01-17', start_time: '13:00', end_time: '16:00', amount_yen: '12000' });
+  assert.equal(r.status, 303);
+  assert.equal((await DB.prepare('SELECT amount_yen FROM court_bookings WHERE id = ?').bind(bid).first()).amount_yen, 12000);
+  r = await adminPost(`/admin/bookings/${bid}/delete`, { confirm: 'yes' });
+  assert.equal(r.status, 303);
+  assert.equal(await DB.prepare('SELECT id FROM court_bookings WHERE id = ?').bind(bid).first(), null);
+  await DB.prepare('DELETE FROM court_bookings').run();
+  await DB.prepare('DELETE FROM facilities').run();
+});

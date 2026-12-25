@@ -66,6 +66,30 @@ export function toInt(v) {
   return /^[0-9]{1,9}$/.test(d) ? Number.parseInt(d, 10) : Number.NaN;
 }
 
+/** コートの予約の記録のフォーム。施設は登録した施設か「登録にない施設」（名前を入れる）。金額は半角の数字 */
+export function parseBookingForm(f, { facilities = [], events = [] } = {}) {
+  const fac = facilities.find((x) => x.id === f.get('facility'));
+  const other = f.get('facility') === 'other';
+  const time = (k) => (/^([01]\d|2[0-3]):[0-5]\d$/.test(String(f.get(k) || '')) ? String(f.get(k)) : '');
+  const amount = toInt(f.get('amount_yen'));
+  const data = {
+    facility_id: fac ? fac.id : null,
+    facility_name: fac ? fac.name : other ? oneLine(f.get('facility_name') || '', 120) : '',
+    date: /^\d{4}-\d{2}-\d{2}$/.test(String(f.get('date') || '')) ? String(f.get('date')) : '',
+    start_time: time('start_time'),
+    end_time: time('end_time') || null,
+    amount_yen: Number.isInteger(amount) ? amount : String(f.get('amount_yen') || '').slice(0, 12),
+    event_id: events.some((e) => e.id === f.get('event_id')) ? String(f.get('event_id')) : null,
+    note: oneLine(f.get('note') || '', 200),
+  };
+  const missing = [!data.facility_name && (other ? '施設名' : '施設'), !data.date && '日付', !data.start_time && '時間', String(f.get('amount_yen') ?? '').trim() === '' && '金額'].filter(Boolean);
+  let error = '';
+  if (missing.length) error = `次の欄を入れてください：${missing.join('・')}`;
+  else if (!Number.isInteger(amount) || amount > 9999999) error = '金額は半角の数字で入れてください。';
+  else if (data.end_time && data.end_time <= data.start_time) error = '終わりの時間は、始まりより後にしてください。';
+  return { data, error };
+}
+
 function parseEventForm(f) {
   const s = (k, max) => oneLine(f.get(k), max);
   const data = {
@@ -895,7 +919,7 @@ async function route(request, env, ctx) {
       if (!e) return notFound();
       if (method === 'GET') {
         const flash = { created: 'イベントを作りました。', ...FLASH }[url.searchParams.get('flash')] || '';
-        return html(v.adminEventPage(e, await db.listRegistrations(env.DB, e.id), { origin: base, flash, now: nowJst() }), 200, H);
+        return html(v.adminEventPage(e, await db.listRegistrations(env.DB, e.id), { origin: base, flash, now: nowJst(), bookings: await db.listEventBookings(env.DB, e.id) }), 200, H);
       }
       if (method === 'POST') {
         const r = await saveEventForm(env, ctx, base, e, await request.formData());
@@ -974,6 +998,55 @@ async function route(request, env, ctx) {
         return redirect('/admin/facilities?flash=deleted');
       }
       return html(rv.facilityDeletePage(fa), 200, H);
+    }
+    // コートの予約の記録
+    if (path.startsWith('/admin/bookings')) {
+      const forForm = async () => {
+        const today = nowJst().slice(0, 10);
+        const all = await db.listAllEvents(env.DB);
+        // 選べるイベント：開催日が30日前より後のもの（近い順）
+        const since = new Date(Date.parse(`${today}T00:00:00Z`) - 30 * 864e5).toISOString().slice(0, 10);
+        return { facilities: await db.listFacilities(env.DB), events: all.filter((e) => e.starts_at.slice(0, 10) >= since).reverse() };
+      };
+      if (path === '/admin/bookings' && method === 'GET') {
+        const flash = { created: '予約を記録しました。', saved: '記録を保存しました。', deleted: '記録を削除しました。' }[url.searchParams.get('flash')] || '';
+        return html(rv.bookingListPage(await db.listBookings(env.DB), { today: nowJst().slice(0, 10), flash }), 200, H);
+      }
+      if (path === '/admin/bookings/new' && method === 'GET') {
+        const opts = await forForm();
+        // 「予約する」の施設から来たら施設を、イベントの画面から来たらイベントと日付・時間を入れておく
+        const fid = url.searchParams.get('facility') || '', eid = url.searchParams.get('event') || '';
+        const ev = opts.events.find((x) => x.id === eid);
+        const fac = opts.facilities.find((x) => x.id === fid) || (ev && opts.facilities.find((x) => x.name === ev.venue_name));
+        const pre = { ...(fac ? { facility_id: fac.id } : {}), ...(ev ? { event_id: ev.id, date: ev.starts_at.slice(0, 10), start_time: ev.starts_at.slice(11, 16), end_time: (ev.ends_at || '').slice(11, 16) } : {}) };
+        return html(rv.bookingForm(Object.keys(pre).length ? pre : null, opts), 200, H);
+      }
+      if (path === '/admin/bookings' && method === 'POST') {
+        const opts = await forForm();
+        const { data, error } = parseBookingForm(await request.formData(), opts);
+        if (error) return html(rv.bookingForm(data, { ...opts, error }), 400, H);
+        await db.createBooking(env.DB, data);
+        return redirect('/admin/bookings?flash=created');
+      }
+      if ((m = path.match(/^\/admin\/bookings\/([a-z0-9]{4,20})(\/delete)?$/))) {
+        const b = await db.getBooking(env.DB, m[1]);
+        if (!b) return notFound();
+        if (m[2]) {
+          if (method === 'POST' && (await request.formData()).get('confirm') === 'yes') {
+            await db.deleteBooking(env.DB, b.id);
+            return redirect('/admin/bookings?flash=deleted');
+          }
+          return html(rv.bookingDeletePage(b), 200, H);
+        }
+        const opts = await forForm();
+        if (method === 'GET') return html(rv.bookingForm(b, opts), 200, H);
+        if (method === 'POST') {
+          const { data, error } = parseBookingForm(await request.formData(), opts);
+          if (error) return html(rv.bookingForm({ ...data, id: b.id }, { ...opts, error }), 400, H);
+          await db.updateBooking(env.DB, b.id, data);
+          return redirect('/admin/bookings?flash=saved');
+        }
+      }
     }
     if ((m = path.match(/^\/admin\/registrations\/([a-z0-9]{8,20})\/(cancel|approve|decline)$/)) && method === 'POST') {
       const reg = await env.DB.prepare('SELECT * FROM registrations WHERE id = ?').bind(m[1]).first();
