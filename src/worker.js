@@ -5,7 +5,7 @@ import * as pay from './stripe.js';
 import * as v from './views.js';
 import * as rv from './reserve-views.js';
 import { parsePrice, matchFacility } from './court-price.js';
-import { sendMail } from './mail.js';
+import { sendMail, mailReady } from './mail.js';
 import { serveStatic } from './static.js';
 import { EMAIL_RE, normEmail, clean, oneLine, nowJst, isLocalDateTime, safeEqual, hmac, getCookie, csvCell } from './util.js';
 
@@ -331,6 +331,28 @@ function notifyApprovalRequest(env, ctx, base, e, reg) {
   ctx.waitUntil(sendMail(env, to.email, 'approval_request', e, { id: reg.id, name: to.name, applicant: reg }, to.link));
 }
 
+/**
+ * 申込み・キャンセルを主催者に知らせる（host_new / host_cancel）。人数は送るときに数える。
+ * 承認待ちの申込みは approval_request で知らせるので、ここでは送らない
+ */
+function notifyHost(env, ctx, base, e, kind, reg, extra = {}) {
+  if (kind === 'host_new' && reg.approval === 'pending') return;
+  const to = organizerContact(env, base, e);
+  if (!to.email || !mailReady(env)) return;
+  ctx.waitUntil(
+    (async () => {
+      const c = await env.DB.prepare(
+        `SELECT SUM(status = 'confirmed') AS confirmed, SUM(status = 'waitlisted') AS waitlisted,
+                SUM(status = 'waitlisted' AND seq <= ?2) AS wait_no FROM registrations WHERE event_id = ?1`,
+      )
+        .bind(e.id, reg.seq || 0)
+        .first();
+      const counts = { confirmed: c?.confirmed || 0, waitlisted: c?.waitlisted || 0, waitNo: reg.status === 'waitlisted' ? c?.wait_no || 0 : 0 };
+      await sendMail(env, to.email, kind, e, { id: reg.id, name: to.name, applicant: reg, ...counts, ...extra }, to.link);
+    })().catch((err) => console.error('host notice failed', { kind, registration: reg.id, error: String(err?.message || err).slice(0, 200) })),
+  );
+}
+
 /* ---------- 支払い ---------- */
 
 /**
@@ -426,6 +448,7 @@ async function finishPaid(env, ctx, base, session) {
     const reg = await db.getRegistration(env.DB, regId);
     const e = await db.getEvent(env.DB, reg.event_id);
     ctx.waitUntil(sendMail(env, reg.email, 'confirmed', e, reg, `${base}/r/${reg.manage_token}`));
+    notifyHost(env, ctx, base, e, 'host_new', reg);
     // 決済手数料を覚えておく（取り消したときの返金額に使う。取れなければ取り消しのときにもう一度取りに行く）
     ctx.waitUntil(pay.getFee(env, pi).then((fee) => fee && db.setFee(env.DB, regId, fee)));
     return;
@@ -687,6 +710,7 @@ async function route(request, env, ctx) {
     }
     const mail = await sendMail(env, reg.email, reg.status === 'confirmed' && reg.approval === 'pending' ? 'pending' : reg.status, e, reg, link);
     if (reg.approval === 'pending') notifyApprovalRequest(env, ctx, base, e, reg);
+    else notifyHost(env, ctx, base, e, 'host_new', reg);
     return redirect(`/r/${reg.manage_token}?done=apply&mail=${mail === 'sent' ? 1 : 0}`);
   }
 
@@ -772,6 +796,7 @@ async function route(request, env, ctx) {
     if (changed) {
       ctx.waitUntil(sendMail(env, reg.email, 'cancelled', e, after, ''));
       notifyPromoted(env, ctx, base, e, promoted);
+      notifyHost(env, ctx, base, e, 'host_cancel', { ...after, status: 'cancelled' }, { promoted: promoted.map((p) => p.name) });
     }
     return redirect(`/r/${reg.manage_token}?done=cancel`);
   }

@@ -33,6 +33,8 @@ const STATUS_TEXT = {
   approved: '参加が承認されました',
   declined: '今回はご参加いただけないことになりました',
   approval_request: '承認待ちの申込みがあります',
+  host_new: '申込みがありました',
+  host_cancel: 'キャンセルがありました',
 };
 
 // 種類ごとの本文（帯の下の一文）
@@ -51,12 +53,15 @@ const LEAD_TEXT = {
   approved: '主催者が参加を承認しました。参加確定です。当日お会いできるのを楽しみにしています。',
   declined: '誠に申し訳ありませんが、主催者の判断により、今回のお申込みはお受けできないことになりました。',
   approval_request: '承認制のイベントに申込みがありました。管理画面で「承認」か「見送る」を選んでください。',
+  host_new: 'イベントに申込みがありました。',
+  host_cancel: '参加者が申込みをキャンセルしました。',
 };
 
 /** 帯の見出し（承認制でカードを仮押さえするときは「お支払い」を「カード情報の入力」にする） */
 function headText(kind, event, reg) {
   if (kind === 'awaiting' && reg.approval === 'pending') return 'カード情報の入力をお待ちしています';
   if (kind === 'promoted_pay' && reg.approval === 'pending') return '席が空きました。カード情報の入力をお願いします';
+  if (kind === 'host_new' && reg.applicant?.status === 'waitlisted') return 'キャンセル待ちの申込みがありました';
   return STATUS_TEXT[kind];
 }
 
@@ -94,7 +99,15 @@ const FONT = '-apple-system,BlinkMacSystemFont,&quot;Hiragino Sans&quot;,&quot;N
  * HTML はメールソフトで崩れないよう、表組みとインラインの style だけで組む。
  * base はロゴ画像の URL に使う（無ければロゴの代わりに文字を出す）。
  */
-const isHostMail = (kind) => kind === 'event_created' || kind === 'approval_request';
+const isHostMail = (kind) => ['event_created', 'approval_request', 'host_new', 'host_cancel'].includes(kind);
+
+/** 主催者への申込み・キャンセルのお知らせの払い方 */
+function payText(a) {
+  if (a.pay_method === 'onsite') return `現地払い（現金） ${yen(a.amount_yen)}`;
+  if (a.pay_state === 'paid' || a.pay_state === 'refunded') return `カード払い済み ${yen(a.amount_yen)}`;
+  if (a.pay_state === 'unpaid') return 'カード払い（繰り上がったら支払い）';
+  return '無料';
+}
 
 export function buildMail(kind, event, reg, link, base = '') {
   const head = headText(kind, event, reg);
@@ -105,12 +118,24 @@ export function buildMail(kind, event, reg, link, base = '') {
   const payButton = kind === 'awaiting' || kind === 'promoted_pay'; // 主ボタンを「お支払いへ進む」にする
   const payLabel = reg.approval === 'pending' ? 'カード情報の入力へ進む' : 'お支払いへ進む';
   const isHost = isHostMail(kind); // 作った人・主催者へ：管理用リンクだけ（キャンセルは出さない）
+  const notice = kind === 'host_new' || kind === 'host_cancel';
   const rows = [
     ['イベント', event.title],
     ['日時', fmtRange(event.starts_at, event.ends_at)],
     ['場所', place],
-    ['参加費', yen(reg.pay_state || reg.pay_method === 'onsite' ? reg.amount_yen : event.fee_yen), isHost || kind === 'expired' ? '' : payNote(event, reg)],
+    ...(notice ? [] : [['参加費', yen(reg.pay_state || reg.pay_method === 'onsite' ? reg.amount_yen : event.fee_yen), isHost || kind === 'expired' ? '' : payNote(event, reg)]]),
   ];
+  if (notice) {
+    const a = reg.applicant;
+    rows.push(['申込者', a.name, kind === 'host_new' && a.status === 'waitlisted' ? `キャンセル待ち${reg.waitNo ? ` ${reg.waitNo}番目` : ''}` : '']);
+    if (kind === 'host_new' && a.level) rows.push(['レベル', a.level]);
+    rows.push(['払い方', payText(a)]);
+    if (kind === 'host_cancel' && a.refund_yen > 0) rows.push(['返金', yen(a.refund_yen)]);
+    if (kind === 'host_cancel' && a.released) rows.push(['返金', 'カードの仮押さえを取り消し（請求なし）']);
+    if (kind === 'host_cancel' && reg.promoted?.length) rows.push(['繰り上がり', reg.promoted.join('、'), 'キャンセル待ちから参加確定（支払いが要る人は支払い待ち）']);
+    rows.push(['参加者', `参加確定 ${reg.confirmed}人／定員 ${event.capacity}人${reg.waitlisted ? `（キャンセル待ち ${reg.waitlisted}人）` : ''}`]);
+    if (kind === 'host_new' && a.note) rows.push(['連絡事項', a.note]);
+  }
   if (kind === 'approval_request') {
     const a = reg.applicant;
     rows.push(['申込者', a.name, a.status === 'waitlisted' ? 'キャンセル待ち' : '']);
