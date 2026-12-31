@@ -242,10 +242,11 @@ async function registrationsCsv(env, e) {
   const payState = (r) =>
     r.pay_method === 'onsite' ? '現地払い' : !r.pay_state ? '' : r.pay_state === 'unpaid' && r.authorized_until ? '仮押さえ中' : payLabel[r.pay_state];
   const lines = [
-    ['申込み順', '状態', '名前', 'メール', '電話', '経験', '連絡事項', '申込み日時(UTC)', '承認', '支払い', '支払額', '返金額'],
+    ['申込み順', '状態', '名前', 'メール', '電話', '経験', '連絡事項・備考', '申込み日時(UTC)', '承認', '支払い', '支払額', '返金額', '追加'],
     ...regs.map((r) => [
       r.seq, state(r), r.name, r.email, r.phone, r.level, r.note, r.created_at, approvalLabel[r.approval] || '',
       payState(r), r.pay_method === 'onsite' || (r.pay_state && r.pay_state !== 'unpaid') ? r.amount_yen : '', r.refund_yen || '',
+      r.source === 'manual' ? '手動' : '',
     ]),
   ];
   const csv = '\uFEFF' + lines.map((l) => l.map(csvCell).join(',')).join('\r\n') + '\r\n';
@@ -556,7 +557,7 @@ const regAction = (env, ctx, base, reg, action) =>
   action === 'approve' ? approveByOrganizer(env, ctx, base, reg) : action === 'decline' ? declineByOrganizer(env, ctx, base, reg) : cancelByOrganizer(env, ctx, base, reg);
 const ACTION_FLASH = { cancel: 'cancelled', approve: 'approved', decline: 'declined' };
 const ACTION_FAILED = { cancel: '取り消せませんでした', approve: '承認できませんでした', decline: '見送れませんでした' };
-const FLASH = { saved: '保存しました。', cancelled: '申込みを取り消しました。', approved: '承認しました。', declined: '見送りました。' };
+const FLASH = { added: '参加者を追加しました。', saved: '保存しました。', cancelled: '申込みを取り消しました。', approved: '承認しました。', declined: '見送りました。' };
 
 /** 前のアドレスからの GET/HEAD なら、転送先の URL。そうでなければ null */
 function redirectTarget(env, url, method) {
@@ -966,6 +967,34 @@ async function route(request, env, ctx) {
     if ((m = path.match(/^\/admin\/events\/([a-z0-9]{4,20})\/edit$/)) && method === 'GET') {
       const e = await db.getEvent(env.DB, m[1]);
       return e ? html(v.adminEventForm(e, { mapsKey: env.GOOGLE_MAPS_API_KEY || '', facilities: await db.listFacilities(env.DB) }), 200, H) : notFound();
+    }
+    // 参加者を手動で追加する（DM などで受けた申込み）。連絡先は任意。本人・主催者へのメールは送らない
+    if ((m = path.match(/^\/admin\/events\/([a-z0-9]{4,20})\/registrations\/new$/))) {
+      const e = await db.getEvent(env.DB, m[1]);
+      if (!e) return notFound();
+      if (method === 'GET') return html(v.manualAddPage(e), 200, H);
+      if (method === 'POST') {
+        const f = await request.formData();
+        const fee = e.onsite_fee_yen || e.fee_yen || 0;
+        const values = {
+          name: oneLine(f.get('name'), 60),
+          email: normEmail(oneLine(f.get('email'), 120)),
+          phone: oneLine(f.get('phone'), 20).replace(/[０-９－ー−]/g, (c) => (/[０-９]/.test(c) ? String.fromCharCode(c.charCodeAt(0) - 0xfee0) : '-')),
+          note: clean(f.get('note'), 500),
+          status: f.get('status') === 'waitlisted' ? 'waitlisted' : 'confirmed',
+          pay: fee && f.get('pay') !== 'none' ? 'onsite' : 'none',
+        };
+        const again = (error, status = 400) => html(v.manualAddPage(e, { values, error }), status, H);
+        if (!values.name) return again('名前を入れてください。');
+        if (values.email && !EMAIL_RE.test(values.email)) return again('メールアドレスを正しく入れてください（なければ空のままで大丈夫です）。');
+        const r = await db.addManualRegistration(env.DB, e.id, {
+          ...values,
+          pay_method: values.pay === 'onsite' ? 'onsite' : null,
+          amount: values.pay === 'onsite' ? fee : 0,
+        });
+        if (!r.ok) return again('このメールアドレスの申込みが、すでにあります。', 409);
+        return redirect(`/admin/events/${e.id}?flash=added`);
+      }
     }
     if ((m = path.match(/^\/admin\/events\/([a-z0-9]{4,20})\/registrations\.csv$/)) && method === 'GET') {
       const e = await db.getEvent(env.DB, m[1]);

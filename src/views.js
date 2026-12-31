@@ -196,9 +196,10 @@ th{color:var(--gray);font-weight:400}
 .regs td.c-no{display:none}
 .regs td.c-name{font-weight:700;font-size:15px}
 .regs td.c-contact,.regs td.c-level,.regs td.c-note{grid-column:1/-1;color:var(--navy)}
-.regs td.c-level:empty,.regs td.c-note:empty{display:none}
+.regs td.c-contact:empty,.regs td.c-level:empty,.regs td.c-note:empty{display:none}
 .regs td.c-level:before{content:"経験：";color:var(--gray)}
 .regs td.c-note:before{content:"連絡：";color:var(--gray)}
+.regs td.c-note.memo:before{content:"備考："}
 .regs td.c-act{grid-row:1;grid-column:3}
 }
 .inline{display:inline}
@@ -1023,6 +1024,40 @@ ${
   return host?.token ? out.replace('index,follow', 'noindex,nofollow') : out;
 }
 
+/** 主催者が参加者を手動で追加する（DM などで受けた申込み）。連絡先は任意。メールは送らない */
+export function manualAddPage(e, { values = {}, error = '' } = {}) {
+  const v = (k) => esc(values[k] ?? '');
+  const room = (e.confirmed_count || 0) < e.capacity;
+  const status = values.status || (room ? 'confirmed' : 'waitlisted');
+  const fee = e.onsite_fee_yen || e.fee_yen || 0;
+  const pay = values.pay || (fee ? 'onsite' : 'none');
+  const opt = (name, val, label, cur) => `<label class="bk-radio"><input type="radio" name="${name}" value="${val}"${cur === val ? ' checked' : ''}> ${label}</label>`;
+  const body = `<form class="ef" method="post" action="/admin/events/${esc(e.id)}/registrations/new">
+<div class="ef-top"><a href="/admin/events/${esc(e.id)}">← もどる</a></div>
+<h1 style="margin:14px 0 6px">参加者を手動で追加する</h1>
+<p class="muted" style="margin:0 0 12px">${esc(e.title)}（${esc(fmtRange(e.starts_at, e.ends_at))}）</p>
+${error ? `<div class="notice err" role="alert">${esc(error)}</div>` : ''}
+<div class="box">
+<label class="fld"><span>名前${REQ}</span><input name="name" required maxlength="60" value="${v('name')}" aria-label="名前"></label>
+<label class="fld"><span>メールアドレス</span><input name="email" type="email" maxlength="120" inputmode="email" autocomplete="off" value="${v('email')}" aria-label="メールアドレス"></label>
+<label class="fld"><span>電話番号</span><input name="phone" type="tel" maxlength="20" inputmode="tel" autocomplete="off" value="${v('phone')}" aria-label="電話番号"></label>
+<label class="fld"><span>備考</span><textarea name="note" maxlength="500" rows="3" aria-label="備考">${v('note')}</textarea></label>
+</div>
+<div class="box">
+<div class="fld"><span>状態</span><div class="bk-radios">${opt('status', 'confirmed', `参加確定${room ? '' : '（定員を超えます）'}`, status)}${opt('status', 'waitlisted', 'キャンセル待ち', status)}</div></div>
+${fee ? `<div class="fld"><span>払い方</span><div class="bk-radios">${opt('pay', 'onsite', `現地払い ${esc(yen(fee))}`, pay)}${opt('pay', 'none', '支払いなし（受け取り済み・招待など）', pay)}</div></div>` : ''}
+</div>
+<div class="submit-row"><a class="btn secondary submit" href="/admin/events/${esc(e.id)}" style="text-align:center;background:#fff;color:var(--navy);border:1px solid var(--navy)">キャンセル</a><button class="primary submit" type="submit">追加する</button></div>
+</form>`;
+  return layout('参加者を手動で追加する', body, {
+    admin: true,
+    extraHead: `<style>${FORM_CSS}
+.bk-radios{display:flex;flex-direction:column;gap:8px;margin-top:4px}
+.bk-radio{display:flex;align-items:center;gap:8px;font-weight:400;color:var(--navy)}
+.bk-radio input{width:auto;margin:0}</style>`,
+  });
+}
+
 export function adminEventPage(e, regs, { origin, flash = '', host = null, now = '', bookings = null }) {
   const active = regs.filter((r) => r.status !== 'cancelled');
   const t = host?.token ? esc(host.token) : '';
@@ -1057,7 +1092,7 @@ export function adminEventPage(e, regs, { origin, flash = '', host = null, now =
   };
   const statusCell = (r) => `<span class="badge ${badge(r)[0]}">${badge(r)[1]}</span>${r.status === 'waitlisted' && r.approval ? `<br><span class="muted">${r.approval === 'approved' ? '承認済み' : '承認待ち'}</span>` : ''}${payCell(r)}`;
   const row = (r, i) => `<tr><td class="c-no">${i + 1}</td><td>${statusCell(r)}</td>
-<td class="c-name">${esc(r.name)}</td><td class="c-contact">${esc(r.email)}${r.phone ? `<br>${esc(r.phone)}` : ''}</td><td class="c-level">${esc(r.level)}</td><td class="desc c-note">${esc(r.note)}</td>
+<td class="c-name">${esc(r.name)}${r.source === 'manual' ? '<br><span class="muted" style="font-weight:400;font-size:12px">手動で追加</span>' : ''}</td><td class="c-contact">${[r.email, r.phone].filter(Boolean).map(esc).join('<br>')}</td><td class="c-level">${esc(r.level)}</td><td class="desc c-note${r.source === 'manual' ? ' memo' : ''}">${esc(r.note)}</td>
 <td class="c-act">${actions(r)}</td></tr>`;
   const pendingN = e.pending_count || 0;
   const publicUrl = `${origin}/e/${e.id}`;
@@ -1078,9 +1113,9 @@ ${bookings ? courtHtml(e, bookings) : ''}
            : ''
      }</dd>
 ${!host && e.created_by === 'host' ? `<dt>作成者</dt><dd>${esc(e.host_name)}<br><span class="muted">${esc(e.host_email)}（参加者が作成）</span></dd>` : ''}</dl>
-<p><a class="btn small" href="${P.edit}">編集する</a> <a class="btn small" href="${P.csv}">参加者をCSVで出す</a></p>
+<p><a class="btn small" href="${P.edit}">編集する</a>${host ? '' : ` <a class="btn small" href="/admin/events/${esc(e.id)}/registrations/new">手動で追加する</a>`} <a class="btn small" href="${P.csv}">参加者をCSVで出す</a></p>
 <h2>参加者（${active.length}名）</h2>
-<div class="tablewrap"><table class="regs"><thead><tr><th>#</th><th>状態</th><th>名前</th><th>連絡先</th><th>経験</th><th>連絡事項</th><th></th></tr></thead>
+<div class="tablewrap"><table class="regs"><thead><tr><th>#</th><th>状態</th><th>名前</th><th>連絡先</th><th>経験</th><th>連絡事項・備考</th><th></th></tr></thead>
 <tbody>${regs.map(row).join('') || '<tr><td colspan="7" class="muted">まだ申込みはありません</td></tr>'}</tbody></table></div>
 ${host ? '<p class="muted">このページの URL は、イベントの管理用です。知っている人は誰でも編集できるので、他の人には教えないでください。</p>' : ''}`,
     { admin: !host },

@@ -116,6 +116,24 @@ export async function register(db, event, p, pay = null) {
   return { ok: true, registration: await getRegistrationByToken(db, token) };
 }
 
+/** 主催者が手動で参加者を足す。状態（参加確定・キャンセル待ち）と払い方は主催者が選ぶ。メールアドレスが同じ申込みがあれば { ok: false } */
+export async function addManualRegistration(db, eventId, p) {
+  const id = randomId(12);
+  try {
+    await db
+      .prepare(
+        `INSERT INTO registrations (id, event_id, seq, name, email, phone, level, note, status, manage_token, amount_yen, pay_method, source)
+         VALUES (?1, ?2, (SELECT COALESCE(MAX(seq), 0) + 1 FROM registrations WHERE event_id = ?2), ?3, ?4, ?5, '', ?6, ?7, ?8, ?9, ?10, 'manual')`,
+      )
+      .bind(id, eventId, p.name, p.email, p.phone, p.note, p.status, randomId(24), p.amount, p.pay_method)
+      .run();
+  } catch (e) {
+    if (/UNIQUE/i.test(String(e?.message || e))) return { ok: false, reason: 'duplicate' };
+    throw e;
+  }
+  return { ok: true, id };
+}
+
 export async function getRegistrationByToken(db, token) {
   if (!token || token.length < 20) return null;
   return db.prepare('SELECT * FROM registrations WHERE manage_token = ?').bind(token).first();

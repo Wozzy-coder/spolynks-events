@@ -206,6 +206,7 @@ ${button}
 /** 送れなくても申込み自体は成功させる。失敗はログにだけ残す（メールアドレスは出さない）。 */
 export async function sendMail(env, to, kind, event, reg, link) {
   if (!mailReady(env)) return 'not-configured';
+  if (!EMAIL_RE.test(String(to || ''))) return 'no-address'; // 手動で追加した参加者は、メールアドレスがないことがある
   try {
     const base = String(env.PUBLIC_ORIGIN || '').replace(/\/+$/, '');
     await env.EMAIL.send({ to, ...sender(env), ...buildMail(kind, event, reg, link, base) });

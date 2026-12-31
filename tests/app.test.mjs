@@ -139,6 +139,53 @@ test('申込み後のページには取り消しボタンを出さず、メー�
   assert.match(await (await req(`/r/${t1}`)).text(), /参加確定/);
 });
 
+test('参加者を手動で追加する：連絡先なしでも追加でき、備考が残る。メールアドレスが同じなら断る', async () => {
+  const c = await adminPost('/admin/events', { ...EVENT, title: '手動追加テスト', capacity: '1', fee_yen: '0' });
+  const id = c.headers.get('Location').match(/\/admin\/events\/([a-z0-9]+)/)[1];
+  const page = await (await req(`/admin/events/${id}`, { headers: { Cookie: cookie } })).text();
+  assert.match(page, new RegExp(`<a class="btn small" href="/admin/events/${id}/edit">編集する</a> <a class="btn small" href="/admin/events/${id}/registrations/new">手動で追加する</a> <a class="btn small" href="/admin/events/${id}/registrations.csv">`));
+  const form = await (await req(`/admin/events/${id}/registrations/new`, { headers: { Cookie: cookie } })).text();
+  assert.match(form, /<input name="name" required/);
+  assert.match(form, /<input name="email" type="email" maxlength="120"/);
+  assert.doesNotMatch(form, /name="email"[^>]*required|name="phone"[^>]*required/);
+  assert.match(form, /<textarea name="note"/);
+  assert.match(form, /value="confirmed" checked> 参加確定</);
+  assert.doesNotMatch(form, /name="pay"/); // 無料のイベントは払い方を出さない
+  assert.equal((await adminPost(`/admin/events/${id}/registrations/new`, { name: '' })).status, 400);
+  // 連絡先なし・2人（メールアドレスが空でも重複にならない）
+  let r = await adminPost(`/admin/events/${id}/registrations/new`, { name: 'DMの人', email: '', phone: '', note: 'Instagram から', status: 'confirmed' });
+  assert.equal(r.headers.get('Location'), `/admin/events/${id}?flash=added`);
+  r = await adminPost(`/admin/events/${id}/registrations/new`, { name: '友だち', status: 'waitlisted' });
+  assert.equal(r.status, 303);
+  const rows = (await DB.prepare('SELECT name, email, note, status, source, pay_method FROM registrations WHERE event_id = ? ORDER BY seq').bind(id).all()).results;
+  assert.deepEqual(rows.map((x) => [x.name, x.email, x.note, x.status, x.source, x.pay_method]), [['DMの人', '', 'Instagram から', 'confirmed', 'manual', null], ['友だち', '', '', 'waitlisted', 'manual', null]]);
+  const after = await (await req(`/admin/events/${id}?flash=added`, { headers: { Cookie: cookie } })).text();
+  assert.match(after, /参加者を追加しました。/);
+  assert.match(after, /DMの人<br><span class="muted"[^>]*>手動で追加<\/span><\/td><td class="c-contact"><\/td>.*<td class="desc c-note memo">Instagram から<\/td>/);
+  // 定員を超えるときは、初めからキャンセル待ちを選ぶ
+  assert.match(await (await req(`/admin/events/${id}/registrations/new`, { headers: { Cookie: cookie } })).text(), /value="confirmed"> 参加確定（定員を超えます）[\s\S]*value="waitlisted" checked>/);
+  // メールアドレスが同じ申込みは断る
+  await adminPost(`/admin/events/${id}/registrations/new`, { name: 'A', email: 'Same@example.com', status: 'waitlisted' });
+  r = await adminPost(`/admin/events/${id}/registrations/new`, { name: 'B', email: 'same@example.com' });
+  assert.equal(r.status, 409);
+  assert.match(await r.text(), /すでにあります/);
+  // 取り消せる（メールアドレスがなくても）。取り消すとキャンセル待ちが繰り上がる
+  const dm = await DB.prepare("SELECT id FROM registrations WHERE event_id = ? AND name = 'DMの人'").bind(id).first();
+  assert.equal((await adminPost(`/admin/registrations/${dm.id}/cancel`, {})).status, 303);
+  assert.equal((await DB.prepare("SELECT status FROM registrations WHERE event_id = ? AND name = '友だち'").bind(id).first()).status, 'confirmed');
+  const csv = await (await req(`/admin/events/${id}/registrations.csv`, { headers: { Cookie: cookie } })).text();
+  assert.match(csv, /連絡事項・備考.*,追加\r\n/);
+  assert.match(csv, /友だち,,,,,.*,手動\r\n/);
+  // 有料のイベントは払い方を選べる（現地払いなら金額を残す）
+  const p = await adminPost('/admin/events', { ...EVENT, title: '手動追加・有料' });
+  const pid = p.headers.get('Location').match(/\/admin\/events\/([a-z0-9]+)/)[1];
+  assert.match(await (await req(`/admin/events/${pid}/registrations/new`, { headers: { Cookie: cookie } })).text(), /value="onsite" checked> 現地払い 3,000円/);
+  await adminPost(`/admin/events/${pid}/registrations/new`, { name: 'C', pay: 'onsite' });
+  await adminPost(`/admin/events/${pid}/registrations/new`, { name: 'D', pay: 'none' });
+  const pr = (await DB.prepare('SELECT name, pay_method, amount_yen FROM registrations WHERE event_id = ? ORDER BY seq').bind(pid).all()).results;
+  assert.deepEqual(pr.map((x) => [x.name, x.pay_method, x.amount_yen]), [['C', 'onsite', 3000], ['D', null, 0]]);
+});
+
 test('主催者が取り消すとキャンセル待ちが繰り上がる', async () => {
   const { id } = await DB.prepare('SELECT id FROM registrations WHERE manage_token = ?').bind(t1).first();
   const r = await adminPost(`/admin/registrations/${id}/cancel`, {});
