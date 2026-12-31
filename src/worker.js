@@ -982,15 +982,17 @@ async function route(request, env, ctx) {
           phone: oneLine(f.get('phone'), 20).replace(/[０-９－ー−]/g, (c) => (/[０-９]/.test(c) ? String.fromCharCode(c.charCodeAt(0) - 0xfee0) : '-')),
           note: clean(f.get('note'), 500),
           status: f.get('status') === 'waitlisted' ? 'waitlisted' : 'confirmed',
-          pay: fee && f.get('pay') !== 'none' ? 'onsite' : 'none',
+          pay: fee && ['onsite', 'paid'].includes(f.get('pay')) ? f.get('pay') : 'none',
         };
         const again = (error, status = 400) => html(v.manualAddPage(e, { values, error }), status, H);
         if (!values.name) return again('名前を入れてください。');
         if (values.email && !EMAIL_RE.test(values.email)) return again('メールアドレスを正しく入れてください（なければ空のままで大丈夫です）。');
+        // 支払い済み：振込・手渡しなどで受け取ったもの（カードではないので、取り消しても返金の手続きはしない）
         const r = await db.addManualRegistration(env.DB, e.id, {
           ...values,
           pay_method: values.pay === 'onsite' ? 'onsite' : null,
-          amount: values.pay === 'onsite' ? fee : 0,
+          pay_state: values.pay === 'paid' ? 'paid' : null,
+          amount: values.pay === 'onsite' ? fee : values.pay === 'paid' ? e.fee_yen || fee : 0,
         });
         if (!r.ok) return again('このメールアドレスの申込みが、すでにあります。', 409);
         return redirect(`/admin/events/${e.id}?flash=added`);

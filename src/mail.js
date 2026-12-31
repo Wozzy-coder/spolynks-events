@@ -207,6 +207,7 @@ ${button}
 export async function sendMail(env, to, kind, event, reg, link) {
   if (!mailReady(env)) return 'not-configured';
   if (!EMAIL_RE.test(String(to || ''))) return 'no-address'; // 手動で追加した参加者は、メールアドレスがないことがある
+  if (reg?.source === 'manual' && to === reg.email) return 'manual'; // 手動で追加した参加者本人には送らない（取り消し・繰り上がりも）
   try {
     const base = String(env.PUBLIC_ORIGIN || '').replace(/\/+$/, '');
     await env.EMAIL.send({ to, ...sender(env), ...buildMail(kind, event, reg, link, base) });

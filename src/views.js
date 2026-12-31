@@ -1030,6 +1030,7 @@ export function manualAddPage(e, { values = {}, error = '' } = {}) {
   const room = (e.confirmed_count || 0) < e.capacity;
   const status = values.status || (room ? 'confirmed' : 'waitlisted');
   const fee = e.onsite_fee_yen || e.fee_yen || 0;
+  const paidFee = e.fee_yen || e.onsite_fee_yen || 0;
   const pay = values.pay || (fee ? 'onsite' : 'none');
   const opt = (name, val, label, cur) => `<label class="bk-radio"><input type="radio" name="${name}" value="${val}"${cur === val ? ' checked' : ''}> ${label}</label>`;
   const body = `<form class="ef" method="post" action="/admin/events/${esc(e.id)}/registrations/new">
@@ -1045,7 +1046,7 @@ ${error ? `<div class="notice err" role="alert">${esc(error)}</div>` : ''}
 </div>
 <div class="box">
 <div class="fld"><span>状態</span><div class="bk-radios">${opt('status', 'confirmed', `参加確定${room ? '' : '（定員を超えます）'}`, status)}${opt('status', 'waitlisted', 'キャンセル待ち', status)}</div></div>
-${fee ? `<div class="fld"><span>払い方</span><div class="bk-radios">${opt('pay', 'onsite', `現地払い ${esc(yen(fee))}`, pay)}${opt('pay', 'none', '支払いなし（受け取り済み・招待など）', pay)}</div></div>` : ''}
+${fee ? `<div class="fld"><span>払い方</span><div class="bk-radios">${opt('pay', 'onsite', `現地払い ${esc(yen(fee))}`, pay)}${opt('pay', 'paid', `支払い済み ${esc(yen(paidFee))}`, pay)}${opt('pay', 'none', '支払いなし', pay)}</div></div>` : ''}
 </div>
 <div class="submit-row"><a class="btn secondary submit" href="/admin/events/${esc(e.id)}" style="text-align:center;background:#fff;color:var(--navy);border:1px solid var(--navy)">キャンセル</a><button class="primary submit" type="submit">追加する</button></div>
 </form>`;

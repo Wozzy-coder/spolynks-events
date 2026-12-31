@@ -180,10 +180,18 @@ test('参加者を手動で追加する：連絡先なしでも追加でき、�
   const p = await adminPost('/admin/events', { ...EVENT, title: '手動追加・有料' });
   const pid = p.headers.get('Location').match(/\/admin\/events\/([a-z0-9]+)/)[1];
   assert.match(await (await req(`/admin/events/${pid}/registrations/new`, { headers: { Cookie: cookie } })).text(), /value="onsite" checked> 現地払い 3,000円/);
+  const pf = await (await req(`/admin/events/${pid}/registrations/new`, { headers: { Cookie: cookie } })).text();
+  assert.match(pf, /value="onsite" checked> 現地払い 3,000円<\/label><label class="bk-radio"><input type="radio" name="pay" value="paid"> 支払い済み 3,000円<\/label><label class="bk-radio"><input type="radio" name="pay" value="none"> 支払いなし<\/label>/);
   await adminPost(`/admin/events/${pid}/registrations/new`, { name: 'C', pay: 'onsite' });
   await adminPost(`/admin/events/${pid}/registrations/new`, { name: 'D', pay: 'none' });
-  const pr = (await DB.prepare('SELECT name, pay_method, amount_yen FROM registrations WHERE event_id = ? ORDER BY seq').bind(pid).all()).results;
-  assert.deepEqual(pr.map((x) => [x.name, x.pay_method, x.amount_yen]), [['C', 'onsite', 3000], ['D', null, 0]]);
+  await adminPost(`/admin/events/${pid}/registrations/new`, { name: 'E', pay: 'paid' });
+  const pr = (await DB.prepare('SELECT name, pay_method, pay_state, amount_yen FROM registrations WHERE event_id = ? ORDER BY seq').bind(pid).all()).results;
+  assert.deepEqual(pr.map((x) => [x.name, x.pay_method, x.pay_state, x.amount_yen]), [['C', 'onsite', null, 3000], ['D', null, null, 0], ['E', null, 'paid', 3000]]);
+  assert.match(await (await req(`/admin/events/${pid}`, { headers: { Cookie: cookie } })).text(), /支払い済 3,000円/);
+  // 支払い済みの人も取り消せる（カードではないので返金の手続きはしない）
+  const eid = (await DB.prepare("SELECT id FROM registrations WHERE event_id = ? AND name = 'E'").bind(pid).first()).id;
+  assert.equal((await adminPost(`/admin/registrations/${eid}/cancel`, {})).status, 303);
+  assert.equal((await DB.prepare('SELECT status FROM registrations WHERE id = ?').bind(eid).first()).status, 'cancelled');
 });
 
 test('主催者が取り消すとキャンセル待ちが繰り上がる', async () => {

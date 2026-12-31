@@ -122,10 +122,11 @@ export async function addManualRegistration(db, eventId, p) {
   try {
     await db
       .prepare(
-        `INSERT INTO registrations (id, event_id, seq, name, email, phone, level, note, status, manage_token, amount_yen, pay_method, source)
-         VALUES (?1, ?2, (SELECT COALESCE(MAX(seq), 0) + 1 FROM registrations WHERE event_id = ?2), ?3, ?4, ?5, '', ?6, ?7, ?8, ?9, ?10, 'manual')`,
+        `INSERT INTO registrations (id, event_id, seq, name, email, phone, level, note, status, manage_token, amount_yen, pay_method, pay_state, paid_at, source)
+         VALUES (?1, ?2, (SELECT COALESCE(MAX(seq), 0) + 1 FROM registrations WHERE event_id = ?2), ?3, ?4, ?5, '', ?6, ?7, ?8, ?9, ?10, ?11,
+                 CASE WHEN ?11 = 'paid' THEN strftime('%Y-%m-%dT%H:%M:%fZ','now') END, 'manual')`,
       )
-      .bind(id, eventId, p.name, p.email, p.phone, p.note, p.status, randomId(24), p.amount, p.pay_method)
+      .bind(id, eventId, p.name, p.email, p.phone, p.note, p.status, randomId(24), p.amount, p.pay_method, p.pay_state || null)
       .run();
   } catch (e) {
     if (/UNIQUE/i.test(String(e?.message || e))) return { ok: false, reason: 'duplicate' };
