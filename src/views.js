@@ -1024,33 +1024,40 @@ ${
   return host?.token ? out.replace('index,follow', 'noindex,nofollow') : out;
 }
 
-/** 主催者が参加者を手動で追加する（DM などで受けた申込み）。連絡先は任意。メールは送らない */
-export function manualAddPage(e, { values = {}, error = '' } = {}) {
+/** 主催者が参加者を手動で追加する（DM などで受けた申込み）。連絡先は任意。メールは送らない。
+    reg を渡すと、その参加者の編集（名前・連絡先・備考。手動で追加した人は払い方も） */
+export function manualAddPage(e, { values = {}, error = '', reg = null } = {}) {
+  const editing = Boolean(reg);
+  const manual = !editing || reg.source === 'manual';
+  if (editing && !Object.keys(values).length)
+    values = { name: reg.name, email: reg.email, phone: reg.phone, note: reg.note, pay: reg.pay_method === 'onsite' ? 'onsite' : reg.pay_state === 'paid' ? 'paid' : 'none' };
   const v = (k) => esc(values[k] ?? '');
+  const title = editing ? '参加者を編集する' : '参加者を手動で追加する';
+  const back = `/admin/events/${esc(e.id)}`;
   const room = (e.confirmed_count || 0) < e.capacity;
   const status = values.status || (room ? 'confirmed' : 'waitlisted');
   const fee = e.onsite_fee_yen || e.fee_yen || 0;
   const paidFee = e.fee_yen || e.onsite_fee_yen || 0;
   const pay = values.pay || (fee ? 'onsite' : 'none');
   const opt = (name, val, label, cur) => `<label class="bk-radio"><input type="radio" name="${name}" value="${val}"${cur === val ? ' checked' : ''}> ${label}</label>`;
-  const body = `<form class="ef" method="post" action="/admin/events/${esc(e.id)}/registrations/new">
-<div class="ef-top"><a href="/admin/events/${esc(e.id)}">← もどる</a></div>
-<h1 style="margin:14px 0 6px">参加者を手動で追加する</h1>
+  const body = `<form class="ef" method="post" action="${editing ? `/admin/registrations/${esc(reg.id)}/edit` : `/admin/events/${esc(e.id)}/registrations/new`}">
+<div class="ef-top"><a href="${back}">← もどる</a></div>
+<h1 style="margin:14px 0 6px">${title}</h1>
 <p class="muted" style="margin:0 0 12px">${esc(e.title)}（${esc(fmtRange(e.starts_at, e.ends_at))}）</p>
 ${error ? `<div class="notice err" role="alert">${esc(error)}</div>` : ''}
 <div class="box">
 <label class="fld"><span>名前${REQ}</span><input name="name" required maxlength="60" value="${v('name')}" aria-label="名前"></label>
-<label class="fld"><span>メールアドレス</span><input name="email" type="email" maxlength="120" inputmode="email" autocomplete="off" value="${v('email')}" aria-label="メールアドレス"></label>
+<label class="fld"><span>メールアドレス${manual ? '' : REQ}</span><input name="email" type="email" maxlength="120" inputmode="email" autocomplete="off"${manual ? '' : ' required'} value="${v('email')}" aria-label="メールアドレス"></label>
 <label class="fld"><span>電話番号</span><input name="phone" type="tel" maxlength="20" inputmode="tel" autocomplete="off" value="${v('phone')}" aria-label="電話番号"></label>
-<label class="fld"><span>備考</span><textarea name="note" maxlength="500" rows="3" aria-label="備考">${v('note')}</textarea></label>
+<label class="fld"><span>${manual ? '備考' : '連絡事項・備考'}</span><textarea name="note" maxlength="500" rows="3" aria-label="備考">${v('note')}</textarea></label>
 </div>
-<div class="box">
-<div class="fld"><span>状態</span><div class="bk-radios">${opt('status', 'confirmed', `参加確定${room ? '' : '（定員を超えます）'}`, status)}${opt('status', 'waitlisted', 'キャンセル待ち', status)}</div></div>
+${editing && !(manual && fee) ? '' : `<div class="box">
+${editing ? '' : `<div class="fld"><span>状態</span><div class="bk-radios">${opt('status', 'confirmed', `参加確定${room ? '' : '（定員を超えます）'}`, status)}${opt('status', 'waitlisted', 'キャンセル待ち', status)}</div></div>`}
 ${fee ? `<div class="fld"><span>払い方</span><div class="bk-radios">${opt('pay', 'onsite', `現地払い ${esc(yen(fee))}`, pay)}${opt('pay', 'paid', `支払い済み ${esc(yen(paidFee))}`, pay)}${opt('pay', 'none', '支払いなし', pay)}</div></div>` : ''}
-</div>
-<div class="submit-row"><a class="btn secondary submit" href="/admin/events/${esc(e.id)}" style="text-align:center;background:#fff;color:var(--navy);border:1px solid var(--navy)">キャンセル</a><button class="primary submit" type="submit">追加する</button></div>
+</div>`}
+<div class="submit-row"><a class="btn secondary submit" href="${back}" style="text-align:center;background:#fff;color:var(--navy);border:1px solid var(--navy)">キャンセル</a><button class="primary submit" type="submit">${editing ? '保存する' : '追加する'}</button></div>
 </form>`;
-  return layout('参加者を手動で追加する', body, {
+  return layout(title, body, {
     admin: true,
     extraHead: `<style>${FORM_CSS}
 .bk-radios{display:flex;flex-direction:column;gap:8px;margin-top:4px}
@@ -1083,13 +1090,14 @@ export function adminEventPage(e, regs, { origin, flash = '', host = null, now =
     return REG_STATUS[r.status];
   };
   const btn = (r, a, label, cls) => `<form class="inline" method="post" action="${P.act(r.id, a)}"><button class="small${cls ? ` ${cls}` : ''}" type="submit">${label}</button></form>`;
+  const editLink = (r) => (host ? '' : `<a class="btn small" href="/admin/registrations/${esc(r.id)}/edit">編集</a>`);
   const actions = (r) => {
     if (r.status === 'cancelled')
       return esc(r.approval === 'declined' ? (r.cancelled_by === 'system' ? '承認期限切れ' : '見送り') : { organizer: '主催者', system: '期限切れ' }[r.cancelled_by] || '本人');
-    if (r.approval !== 'pending') return btn(r, 'cancel', '取消', 'danger');
+    if (r.approval !== 'pending') return `<span class="acts">${editLink(r)}${btn(r, 'cancel', '取消', 'danger')}</span>`;
     // 承認待ち：カード入力の前は承認できない（入力が済むと仮押さえされ、承認できる）
     const canApprove = !(r.status === 'confirmed' && r.pay_state === 'unpaid' && !held(r));
-    return `<span class="acts">${canApprove ? btn(r, 'approve', '承認', 'primary') : ''}${btn(r, 'decline', '見送る', 'danger')}</span>`;
+    return `<span class="acts">${editLink(r)}${canApprove ? btn(r, 'approve', '承認', 'primary') : ''}${btn(r, 'decline', '見送る', 'danger')}</span>`;
   };
   const statusCell = (r) => `<span class="badge ${badge(r)[0]}">${badge(r)[1]}</span>${r.status === 'waitlisted' && r.approval ? `<br><span class="muted">${r.approval === 'approved' ? '承認済み' : '承認待ち'}</span>` : ''}${payCell(r)}`;
   const row = (r, i) => `<tr><td class="c-no">${i + 1}</td><td>${statusCell(r)}</td>

@@ -187,6 +187,32 @@ function parseApplyForm(f) {
   return { values, error };
 }
 
+/**
+ * 主催者が参加者を足す・直すフォーム。manual（手動で追加した人）はメールアドレスが任意。
+ * 払い方は有料のときだけ：現地払い・支払い済み（振込・手渡しなど。カードではないので、取り消しても返金の手続きはしない）・支払いなし
+ */
+function parseRegForm(f, e, manual) {
+  const fee = e.onsite_fee_yen || e.fee_yen || 0;
+  const values = {
+    name: oneLine(f.get('name'), 60),
+    email: normEmail(oneLine(f.get('email'), 120)),
+    phone: oneLine(f.get('phone'), 20).replace(/[０-９－ー−]/g, (c) => (/[０-９]/.test(c) ? String.fromCharCode(c.charCodeAt(0) - 0xfee0) : '-')),
+    note: clean(f.get('note'), 500),
+    status: f.get('status') === 'waitlisted' ? 'waitlisted' : 'confirmed',
+    pay: fee && ['onsite', 'paid'].includes(f.get('pay')) ? f.get('pay') : 'none',
+  };
+  const pay = {
+    pay_method: values.pay === 'onsite' ? 'onsite' : null,
+    pay_state: values.pay === 'paid' ? 'paid' : null,
+    amount: values.pay === 'onsite' ? fee : values.pay === 'paid' ? e.fee_yen || fee : 0,
+  };
+  let error = '';
+  if (!values.name) error = '名前を入れてください。';
+  else if (manual && values.email && !EMAIL_RE.test(values.email)) error = 'メールアドレスを正しく入れてください（なければ空のままで大丈夫です）。';
+  else if (!manual && !EMAIL_RE.test(values.email)) error = 'メールアドレスを正しく入れてください。';
+  return { values, error, pay };
+}
+
 async function verifyTurnstile(env, f, request) {
   if (!env.TURNSTILE_SECRET_KEY) return true;
   const body = new FormData();
@@ -557,7 +583,7 @@ const regAction = (env, ctx, base, reg, action) =>
   action === 'approve' ? approveByOrganizer(env, ctx, base, reg) : action === 'decline' ? declineByOrganizer(env, ctx, base, reg) : cancelByOrganizer(env, ctx, base, reg);
 const ACTION_FLASH = { cancel: 'cancelled', approve: 'approved', decline: 'declined' };
 const ACTION_FAILED = { cancel: '取り消せませんでした', approve: '承認できませんでした', decline: '見送れませんでした' };
-const FLASH = { added: '参加者を追加しました。', saved: '保存しました。', cancelled: '申込みを取り消しました。', approved: '承認しました。', declined: '見送りました。' };
+const FLASH = { added: '参加者を追加しました。', edited: '参加者を直しました。', saved: '保存しました。', cancelled: '申込みを取り消しました。', approved: '承認しました。', declined: '見送りました。' };
 
 /** 前のアドレスからの GET/HEAD なら、転送先の URL。そうでなければ null */
 function redirectTarget(env, url, method) {
@@ -974,28 +1000,28 @@ async function route(request, env, ctx) {
       if (!e) return notFound();
       if (method === 'GET') return html(v.manualAddPage(e), 200, H);
       if (method === 'POST') {
-        const f = await request.formData();
-        const fee = e.onsite_fee_yen || e.fee_yen || 0;
-        const values = {
-          name: oneLine(f.get('name'), 60),
-          email: normEmail(oneLine(f.get('email'), 120)),
-          phone: oneLine(f.get('phone'), 20).replace(/[０-９－ー−]/g, (c) => (/[０-９]/.test(c) ? String.fromCharCode(c.charCodeAt(0) - 0xfee0) : '-')),
-          note: clean(f.get('note'), 500),
-          status: f.get('status') === 'waitlisted' ? 'waitlisted' : 'confirmed',
-          pay: fee && ['onsite', 'paid'].includes(f.get('pay')) ? f.get('pay') : 'none',
-        };
-        const again = (error, status = 400) => html(v.manualAddPage(e, { values, error }), status, H);
-        if (!values.name) return again('名前を入れてください。');
-        if (values.email && !EMAIL_RE.test(values.email)) return again('メールアドレスを正しく入れてください（なければ空のままで大丈夫です）。');
-        // 支払い済み：振込・手渡しなどで受け取ったもの（カードではないので、取り消しても返金の手続きはしない）
-        const r = await db.addManualRegistration(env.DB, e.id, {
-          ...values,
-          pay_method: values.pay === 'onsite' ? 'onsite' : null,
-          pay_state: values.pay === 'paid' ? 'paid' : null,
-          amount: values.pay === 'onsite' ? fee : values.pay === 'paid' ? e.fee_yen || fee : 0,
-        });
+        const { values, error, pay } = parseRegForm(await request.formData(), e, true);
+        const again = (msg, status = 400) => html(v.manualAddPage(e, { values, error: msg }), status, H);
+        if (error) return again(error);
+        const r = await db.addManualRegistration(env.DB, e.id, { ...values, ...pay });
         if (!r.ok) return again('このメールアドレスの申込みが、すでにあります。', 409);
         return redirect(`/admin/events/${e.id}?flash=added`);
+      }
+    }
+    // 参加者を直す（名前・連絡先・連絡事項／備考。手動で追加した人は払い方も）
+    if ((m = path.match(/^\/admin\/registrations\/([a-z0-9]{8,20})\/edit$/))) {
+      const reg = await env.DB.prepare('SELECT * FROM registrations WHERE id = ?').bind(m[1]).first();
+      if (!reg || reg.status === 'cancelled') return notFound();
+      const e = await db.getEvent(env.DB, reg.event_id);
+      if (method === 'GET') return html(v.manualAddPage(e, { reg }), 200, H);
+      if (method === 'POST') {
+        const manual = reg.source === 'manual';
+        const { values, error, pay } = parseRegForm(await request.formData(), e, manual);
+        const again = (msg, status = 400) => html(v.manualAddPage(e, { reg, values, error: msg }), status, H);
+        if (error) return again(error);
+        const r = await db.updateRegistration(env.DB, reg.id, values, manual && (e.onsite_fee_yen || e.fee_yen) ? pay : null);
+        if (!r.ok) return again('このメールアドレスの申込みが、すでにあります。', 409);
+        return redirect(`/admin/events/${e.id}?flash=edited`);
       }
     }
     if ((m = path.match(/^\/admin\/events\/([a-z0-9]{4,20})\/registrations\.csv$/)) && method === 'GET') {

@@ -135,6 +135,26 @@ export async function addManualRegistration(db, eventId, p) {
   return { ok: true, id };
 }
 
+/** 主催者が参加者を直す：名前・連絡先・連絡事項（備考）。pay を渡すと払い方も（手動で追加した人だけ）。メールアドレスが同じ申込みがあれば { ok: false } */
+export async function updateRegistration(db, id, p, pay = null) {
+  try {
+    await db.prepare('UPDATE registrations SET name = ?2, email = ?3, phone = ?4, note = ?5 WHERE id = ?1').bind(id, p.name, p.email, p.phone, p.note).run();
+    if (pay)
+      await db
+        .prepare(
+          `UPDATE registrations SET pay_method = ?2, pay_state = ?3, amount_yen = ?4,
+             paid_at = CASE WHEN ?3 = 'paid' THEN COALESCE(paid_at, strftime('%Y-%m-%dT%H:%M:%fZ','now')) END
+           WHERE id = ?1 AND source = 'manual'`,
+        )
+        .bind(id, pay.pay_method, pay.pay_state, pay.amount)
+        .run();
+  } catch (e) {
+    if (/UNIQUE/i.test(String(e?.message || e))) return { ok: false, reason: 'duplicate' };
+    throw e;
+  }
+  return { ok: true };
+}
+
 export async function getRegistrationByToken(db, token) {
   if (!token || token.length < 20) return null;
   return db.prepare('SELECT * FROM registrations WHERE manage_token = ?').bind(token).first();

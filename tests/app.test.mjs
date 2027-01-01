@@ -194,6 +194,45 @@ test('参加者を手動で追加する：連絡先なしでも追加でき、�
   assert.equal((await DB.prepare('SELECT status FROM registrations WHERE id = ?').bind(eid).first()).status, 'cancelled');
 });
 
+test('参加者を編集する：名前・連絡先・連絡事項を直せる。手動で追加した人は払い方も。申し込んだ人はメールアドレスが必須', async () => {
+  const c = await adminPost('/admin/events', { ...EVENT, title: '編集テスト', capacity: '5' });
+  const id = c.headers.get('Location').match(/\/admin\/events\/([a-z0-9]+)/)[1];
+  await post(`/e/${id}/apply`, { name: '申込 花子', email: 'hanako-edit@example.com', phone: '090-1111-2222', level: '', note: 'よろしく', website: '' });
+  await adminPost(`/admin/events/${id}/registrations/new`, { name: '手動 次郎', pay: 'onsite', note: 'DM' });
+  const web = await DB.prepare("SELECT * FROM registrations WHERE event_id = ? AND name = '申込 花子'").bind(id).first();
+  const man = await DB.prepare("SELECT * FROM registrations WHERE event_id = ? AND name = '手動 次郎'").bind(id).first();
+  const page = await (await req(`/admin/events/${id}`, { headers: { Cookie: cookie } })).text();
+  assert.match(page, new RegExp(`<span class="acts"><a class="btn small" href="/admin/registrations/${web.id}/edit">編集</a><form class="inline" method="post" action="/admin/registrations/${web.id}/cancel">`));
+  // 申し込んだ人：払い方は出さない。メールアドレスは必須
+  const wf = await (await req(`/admin/registrations/${web.id}/edit`, { headers: { Cookie: cookie } })).text();
+  assert.match(wf, /<h1[^>]*>参加者を編集する<\/h1>/);
+  assert.match(wf, /value="申込 花子"/);
+  assert.match(wf, /name="email" type="email"[^>]*required value="hanako-edit@example.com"/);
+  assert.match(wf, /連絡事項・備考<\/span><textarea name="note"[^>]*>よろしく<\/textarea>/);
+  assert.doesNotMatch(wf, /name="pay"|name="status"/);
+  assert.equal((await adminPost(`/admin/registrations/${web.id}/edit`, { name: '申込 花子', email: '' })).status, 400);
+  let r = await adminPost(`/admin/registrations/${web.id}/edit`, { name: '申込 花子（ハナ）', email: 'hanako-edit@example.com', phone: '090-3333-4444', note: 'よろしく／10分遅れ' });
+  assert.equal(r.headers.get('Location'), `/admin/events/${id}?flash=edited`);
+  let row = await DB.prepare('SELECT name, phone, note, pay_state FROM registrations WHERE id = ?').bind(web.id).first();
+  assert.deepEqual([row.name, row.phone, row.note], ['申込 花子（ハナ）', '090-3333-4444', 'よろしく／10分遅れ']);
+  // 手動で追加した人：払い方を変えられる。メールアドレスは任意
+  const mf = await (await req(`/admin/registrations/${man.id}/edit`, { headers: { Cookie: cookie } })).text();
+  assert.match(mf, /value="onsite" checked> 現地払い/);
+  assert.doesNotMatch(mf, /name="status"/);
+  r = await adminPost(`/admin/registrations/${man.id}/edit`, { name: '手動 次郎', email: '', phone: '', note: '振込で受け取り', pay: 'paid' });
+  assert.equal(r.status, 303);
+  row = await DB.prepare('SELECT note, pay_method, pay_state, amount_yen, paid_at FROM registrations WHERE id = ?').bind(man.id).first();
+  assert.deepEqual([row.note, row.pay_method, row.pay_state, row.amount_yen], ['振込で受け取り', null, 'paid', 3000]);
+  assert.ok(row.paid_at);
+  // メールアドレスが同じ申込みにはできない
+  r = await adminPost(`/admin/registrations/${man.id}/edit`, { name: '手動 次郎', email: 'hanako-edit@example.com', pay: 'paid' });
+  assert.equal(r.status, 409);
+  assert.match(await (await req(`/admin/events/${id}?flash=edited`, { headers: { Cookie: cookie } })).text(), /参加者を直しました。/);
+  // 取り消した人は編集しない
+  await adminPost(`/admin/registrations/${man.id}/cancel`, {});
+  assert.equal((await req(`/admin/registrations/${man.id}/edit`, { headers: { Cookie: cookie } })).status, 404);
+});
+
 test('主催者が取り消すとキャンセル待ちが繰り上がる', async () => {
   const { id } = await DB.prepare('SELECT id FROM registrations WHERE manage_token = ?').bind(t1).first();
   const r = await adminPost(`/admin/registrations/${id}/cancel`, {});
