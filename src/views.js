@@ -839,9 +839,9 @@ function descTemplate(facilities) {
 <div class="tpl-h">内容のテンプレート<button type="button" class="small" data-tpl-close>閉じる</button></div>
 <div class="tpl-b">
 <div class="tpl-sec">■ 開催概要</div>
-<label class="tpl-f">会場<select data-tpl-venue><option value="">${fac.length ? '選んでください（場所の欄を使う）' : '施設が登録されていません（場所の欄を使う）'}</option>${fac.map((f, i) => `<option value="${i}">${esc(f.name)}</option>`).join('')}</select></label>
+<label class="tpl-f">会場<select data-tpl-venue><option value="">${fac.length ? '選んでください' : '施設が登録されていません'}</option>${fac.map((f, i) => `<option value="${i}">${esc(f.name)}</option>`).join('')}</select></label>
 <p class="tpl-info" data-tpl-venue-info hidden></p>
-<label class="tpl-f">対象<select data-tpl-level><option value="">指定なし（書かない）</option>${LEVELS.slice(1).map((l) => `<option>${esc(l)}</option>`).join('')}</select></label>
+<label class="tpl-f">対象<select data-tpl-level><option value="">指定なし</option>${LEVELS.slice(1).map((l) => `<option>${esc(l)}</option>`).join('')}</select></label>
 <p class="tpl-info">日時・定員・参加費は、このページの欄の内容が入ります。</p>
 <div class="tpl-sec">■ 持ち物（いくつでも）</div>
 <div class="tpl-items">${TEMPLATE_ITEMS.map((t) => `<label><input type="checkbox" value="${esc(t)}" data-tpl-item><span>${esc(t)}</span></label>`).join('')}</div>
